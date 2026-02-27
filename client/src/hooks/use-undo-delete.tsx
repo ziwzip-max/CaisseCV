@@ -22,7 +22,7 @@ export function useUndoDelete({ endpoint, invalidateKeys, entityName }: UndoDele
       pendingMap.current.set(id, restoreData);
 
       const { dismiss } = toast({
-        title: `${entityName} supprimé(e)`,
+        title: `🗑️ ${entityName} supprimé(e)`,
         description: (
           <button
             onClick={async () => {
@@ -33,9 +33,9 @@ export function useUndoDelete({ endpoint, invalidateKeys, entityName }: UndoDele
               try {
                 await apiRequest("POST", endpoint, data);
                 invalidateKeys.forEach(key => queryClient.invalidateQueries({ queryKey: [key] }));
-                toast({ title: `${entityName} restauré(e)` });
+                toast({ title: `✅ ${entityName} restauré(e)`, description: "L'élément a été restauré avec succès." });
               } catch {
-                toast({ title: "Erreur lors de la restauration", variant: "destructive" });
+                toast({ title: "Erreur lors de la restauration", description: "Impossible de restaurer l'élément. Veuillez réessayer.", variant: "destructive" });
               }
             }}
             className="mt-1 inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md bg-amber-500 text-white hover:bg-amber-600 transition-colors"
@@ -51,8 +51,8 @@ export function useUndoDelete({ endpoint, invalidateKeys, entityName }: UndoDele
         pendingMap.current.delete(id);
       }, 6500);
 
-    } catch {
-      toast({ title: "Erreur lors de la suppression", variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Erreur lors de la suppression", description: (error as Error)?.message || "Impossible de supprimer l'élément. Veuillez réessayer.", variant: "destructive" });
     }
   }, [endpoint, invalidateKeys, entityName, toast]);
 

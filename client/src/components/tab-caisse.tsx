@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
@@ -8,10 +8,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { todayStr, formatDateFR, formatMontant } from "@/lib/helpers";
 import { exportTableToCSV, printTable } from "@/lib/export";
-import { Plus, Trash2, Wallet, RotateCcw, TrendingUp, TrendingDown, Calculator, BarChart3, CalendarDays, AlertTriangle, CalendarIcon, Wrench, ShoppingBag, FileText, FileSpreadsheet, StickyNote } from "lucide-react";
+import {
+  Plus, Trash2, Wallet, RotateCcw, TrendingUp, TrendingDown, Calculator,
+  BarChart3, CalendarDays, AlertTriangle, CalendarIcon, Wrench, ShoppingBag,
+  FileText, FileSpreadsheet, StickyNote, ArrowUpDown, ArrowUp, ArrowDown,
+  ChevronLeft, ChevronRight, Package, CreditCard, Upload
+} from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
 import type { Transaction } from "@shared/schema";
 
@@ -26,6 +32,11 @@ interface MonthlyStats {
   soldeNet: number;
 }
 
+type SortKey = "date" | "type" | "montant";
+type SortDir = "asc" | "desc";
+
+const ROWS_PER_PAGE = 20;
+
 export function TabCaisse() {
   const { isAdmin, user } = useAuth();
   const { toast } = useToast();
@@ -33,10 +44,23 @@ export function TabCaisse() {
   const [montantServices, setMontantServices] = useState("");
   const [montantVentes, setMontantVentes] = useState("");
   const [showResetModal, setShowResetModal] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState("");
   const [balancePulse, setBalancePulse] = useState(false);
   const [stickyContent, setStickyContent] = useState("");
   const stickyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevBalanceRef = useRef<number | null>(null);
+
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
+  const [filterType, setFilterType] = useState("all");
+  const [sortKey, setSortKey] = useState<SortKey>("date");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [page, setPage] = useState(1);
+
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [csvPreview, setCsvPreview] = useState<any[]>([]);
+  const [csvErrors, setCsvErrors] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: transactions = [], isLoading: txLoading } = useQuery<Transaction[]>({
     queryKey: ["/api/transactions"],
@@ -44,6 +68,10 @@ export function TabCaisse() {
 
   const { data: balance = 0 } = useQuery<number>({
     queryKey: ["/api/caisse/balance"],
+  });
+
+  const { data: pendingColis = [] } = useQuery<any[]>({
+    queryKey: ["/api/colis"],
   });
 
   const animatedBalance = useAnimatedCounter(balance, 800);
@@ -94,11 +122,45 @@ export function TabCaisse() {
 
   const s = stats || { totalServices: 0, totalVentes: 0, revenusColis: 0, totalRevenus: 0, totalFactures: 0, totalSalaires: 0, totalDepenses: 0, soldeNet: 0 };
 
+  const todayTxs = transactions.filter(t => t.date === todayStr());
+  const todayRevenue = todayTxs.reduce((sum, t) => sum + t.montant, 0);
+  const pendingColisCount = (pendingColis as any[]).filter((c: any) => c.etat === "En cours").length;
+
   const nbTransactions = transactions.length;
   const uniqueDays = new Set(transactions.map(t => t.date)).size;
   const moyenneJour = uniqueDays > 0 ? Math.round((s.totalServices + s.totalVentes) / uniqueDays) : 0;
-
   const maxRevDep = Math.max(s.totalRevenus, s.totalDepenses, 1);
+
+  const filteredAndSorted = useMemo(() => {
+    let filtered = [...transactions];
+    if (filterDateFrom) filtered = filtered.filter(t => t.date >= filterDateFrom);
+    if (filterDateTo) filtered = filtered.filter(t => t.date <= filterDateTo);
+    if (filterType !== "all") filtered = filtered.filter(t => t.type === filterType);
+
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === "date") cmp = a.date.localeCompare(b.date);
+      else if (sortKey === "type") cmp = a.type.localeCompare(b.type);
+      else if (sortKey === "montant") cmp = a.montant - b.montant;
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return filtered;
+  }, [transactions, filterDateFrom, filterDateTo, filterType, sortKey, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / ROWS_PER_PAGE));
+  const paginatedTx = filteredAndSorted.slice((page - 1) * ROWS_PER_PAGE, page * ROWS_PER_PAGE);
+
+  useEffect(() => { setPage(1); }, [filterDateFrom, filterDateTo, filterType, sortKey, sortDir]);
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(key); setSortDir("desc"); }
+  };
+
+  const SortIcon = ({ col }: { col: SortKey }) => {
+    if (sortKey !== col) return <ArrowUpDown className="w-3 h-3 ml-1 opacity-30" />;
+    return sortDir === "asc" ? <ArrowUp className="w-3 h-3 ml-1" /> : <ArrowDown className="w-3 h-3 ml-1" />;
+  };
 
   const addMutation = useMutation({
     mutationFn: async (data: any) => {
@@ -129,6 +191,7 @@ export function TabCaisse() {
       queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
       queryClient.invalidateQueries({ queryKey: ["/api/caisse/balance"] });
       setShowResetModal(false);
+      setResetConfirmText("");
       toast({ title: "Caisse vidée avec succès" });
     },
     onError: () => toast({ title: "Erreur", variant: "destructive" }),
@@ -157,16 +220,61 @@ export function TabCaisse() {
     }).catch(() => toast({ title: "Erreur lors de l'ajout", variant: "destructive" }));
   };
 
+  const handleCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const { parseCSV } = await import("@/lib/csv-parser");
+      const text = ev.target?.result as string;
+      const parsed = parseCSV(text);
+      if (parsed.length < 2) { setCsvErrors(["Le fichier est vide ou ne contient qu'un en-tête"]); return; }
+      const rows: any[] = [];
+      const errors: string[] = [];
+      for (let i = 1; i < parsed.length; i++) {
+        const cols = parsed[i];
+        if (cols.length < 3) { errors.push(`Ligne ${i + 1}: pas assez de colonnes`); continue; }
+        const [d, type, montantStr] = cols;
+        const montant = parseInt(montantStr);
+        if (!d.match(/^\d{4}-\d{2}-\d{2}$/)) { errors.push(`Ligne ${i + 1}: date invalide (${d})`); continue; }
+        if (!["Services", "Ventes"].includes(type)) { errors.push(`Ligne ${i + 1}: type invalide (${type})`); continue; }
+        if (isNaN(montant) || montant < 1) { errors.push(`Ligne ${i + 1}: montant invalide`); continue; }
+        rows.push({ date: d, type, description: type, montant, createdBy: user?.username || "import" });
+      }
+      setCsvPreview(rows);
+      setCsvErrors(errors);
+      setShowImportModal(true);
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const importMutation = useMutation({
+    mutationFn: async (data: any[]) => {
+      await apiRequest("POST", "/api/transactions/bulk", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/caisse/balance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      setShowImportModal(false);
+      setCsvPreview([]);
+      setCsvErrors([]);
+      toast({ title: `${csvPreview.length} transactions importées avec succès` });
+    },
+    onError: () => toast({ title: "Erreur lors de l'import", variant: "destructive" }),
+  });
+
   const exportPDF = () => {
     const headers = ["Date", "Type", "Montant (DT)"];
-    const rows = transactions.map(tx => [formatDateFR(tx.date), tx.type, `${tx.montant}`]);
+    const rows = filteredAndSorted.map(tx => [formatDateFR(tx.date), tx.type, `${tx.montant}`]);
     const summary = [["", "Solde de la Caisse", `${balance} DT`]];
     printTable("Registre de Caisse — Transactions", headers, rows, summary, user?.username || "");
   };
 
   const exportExcel = () => {
     const headers = ["Date", "Type", "Montant (DT)"];
-    const rows = transactions.map(tx => [formatDateFR(tx.date), tx.type, `${tx.montant}`]);
+    const rows = filteredAndSorted.map(tx => [formatDateFR(tx.date), tx.type, `${tx.montant}`]);
     const summary = [["", "Solde de la Caisse", `${balance} DT`]];
     exportTableToCSV("Registre de Caisse — Transactions", headers, rows, summary, "registre_caisse.csv");
   };
@@ -179,6 +287,15 @@ export function TabCaisse() {
           Caisse
         </h2>
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <>
+              <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
+              <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()} data-testid="button-import-csv-caisse">
+                <Upload className="w-3.5 h-3.5 mr-1" />
+                Importer CSV
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="outline" onClick={exportPDF} data-testid="button-export-pdf-caisse">
             <FileText className="w-3.5 h-3.5 mr-1" />
             PDF
@@ -188,6 +305,13 @@ export function TabCaisse() {
             Excel
           </Button>
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <SummaryCard icon={<TrendingUp className="w-4 h-4 text-green-500" />} label="Revenus aujourd'hui" value={todayRevenue} color="green" />
+        <SummaryCard icon={<TrendingDown className="w-4 h-4 text-red-500" />} label="Dépenses du mois" value={s.totalDepenses} color="red" />
+        <SummaryCard icon={<Package className="w-4 h-4 text-blue-500" />} label="Colis en attente" value={pendingColisCount} color="blue" isCount />
+        <SummaryCard icon={<CreditCard className="w-4 h-4 text-amber-500" />} label="Solde actuel" value={balance} color="amber" />
       </div>
 
       <Card>
@@ -279,45 +403,90 @@ export function TabCaisse() {
         <Card className="lg:col-span-1">
           <CardHeader className="pb-3">
             <CardTitle className="text-base">Historique des Transactions</CardTitle>
+            <div className="flex flex-wrap gap-2 mt-2">
+              <Input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="w-[130px] h-7 text-xs" placeholder="Du" />
+              <Input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="w-[130px] h-7 text-xs" placeholder="Au" />
+              <Select value={filterType} onValueChange={setFilterType}>
+                <SelectTrigger className="w-[110px] h-7 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous</SelectItem>
+                  <SelectItem value="Services">Services</SelectItem>
+                  <SelectItem value="Ventes">Ventes</SelectItem>
+                </SelectContent>
+              </Select>
+              {(filterDateFrom || filterDateTo || filterType !== "all") && (
+                <Button size="sm" variant="ghost" className="h-7 text-xs px-2" onClick={() => { setFilterDateFrom(""); setFilterDateTo(""); setFilterType("all"); }}>
+                  Effacer
+                </Button>
+              )}
+            </div>
           </CardHeader>
           <CardContent>
             {txLoading ? (
               <div className="flex justify-center py-8"><div className="w-6 h-6 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" /></div>
-            ) : transactions.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">Aucune transaction</p>
-            ) : (
-              <div className="overflow-x-auto -mx-6 max-h-[420px] overflow-y-auto">
-                <table className="w-full min-w-[400px] text-sm">
-                  <thead className="sticky top-0 bg-background z-10">
-                    <tr className="border-b bg-muted/50">
-                      <th className="text-left px-4 py-2 font-medium">Date</th>
-                      <th className="text-left px-4 py-2 font-medium">Type</th>
-                      <th className="text-right px-4 py-2 font-medium">Montant (DT)</th>
-                      {isAdmin && <th className="text-center px-4 py-2 font-medium">Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {transactions.map((tx) => (
-                      <tr key={tx.id} className="border-b last:border-b-0">
-                        <td className="px-4 py-2.5">{formatDateFR(tx.date)}</td>
-                        <td className="px-4 py-2.5">
-                          <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${tx.type === "Services" ? "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"}`}>
-                            {tx.type}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-medium">{tx.montant} DT</td>
-                        {isAdmin && (
-                          <td className="px-4 py-2.5 text-center">
-                            <Button size="icon" variant="ghost" onClick={() => undoDeleteTx(tx.id, tx)} data-testid={`button-delete-tx-${tx.id}`}>
-                              <Trash2 className="w-3.5 h-3.5 text-destructive" />
-                            </Button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            ) : filteredAndSorted.length === 0 ? (
+              <div className="text-center py-8">
+                <Wallet className="w-10 h-10 mx-auto text-muted-foreground/30 mb-2" />
+                <p className="text-muted-foreground text-sm">Aucune transaction</p>
+                {(filterDateFrom || filterDateTo || filterType !== "all") && (
+                  <p className="text-xs text-muted-foreground mt-1">Essayez de modifier les filtres</p>
+                )}
               </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto -mx-6 max-h-[420px] overflow-y-auto">
+                  <table className="w-full min-w-[400px] text-sm">
+                    <thead className="sticky top-0 bg-background z-10">
+                      <tr className="border-b bg-muted/50">
+                        <th className="text-left px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("date")}>
+                          <span className="flex items-center">Date <SortIcon col="date" /></span>
+                        </th>
+                        <th className="text-left px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("type")}>
+                          <span className="flex items-center">Type <SortIcon col="type" /></span>
+                        </th>
+                        <th className="text-right px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("montant")}>
+                          <span className="flex items-center justify-end">Montant (DT) <SortIcon col="montant" /></span>
+                        </th>
+                        {isAdmin && <th className="text-center px-4 py-2 font-medium">Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paginatedTx.map((tx) => (
+                        <tr key={tx.id} className="border-b last:border-b-0">
+                          <td className="px-4 py-2.5">{formatDateFR(tx.date)}</td>
+                          <td className="px-4 py-2.5">
+                            <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${tx.type === "Services" ? "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"}`}>
+                              {tx.type}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-medium">{tx.montant} DT</td>
+                          {isAdmin && (
+                            <td className="px-4 py-2.5 text-center">
+                              <Button size="icon" variant="ghost" onClick={() => undoDeleteTx(tx.id, tx)} data-testid={`button-delete-tx-${tx.id}`}>
+                                <Trash2 className="w-3.5 h-3.5 text-destructive" />
+                              </Button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {totalPages > 1 && (
+                  <div className="flex items-center justify-between mt-3 pt-3 border-t text-xs text-muted-foreground">
+                    <span>{filteredAndSorted.length} transactions</span>
+                    <div className="flex items-center gap-1">
+                      <Button size="icon" variant="ghost" className="h-7 w-7" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </Button>
+                      <span className="px-2">Page {page} / {totalPages}</span>
+                      <Button size="icon" variant="ghost" className="h-7 w-7" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </CardContent>
         </Card>
@@ -345,7 +514,7 @@ export function TabCaisse() {
         </div>
       </div>
 
-      <Dialog open={showResetModal} onOpenChange={setShowResetModal}>
+      <Dialog open={showResetModal} onOpenChange={(open) => { setShowResetModal(open); if (!open) setResetConfirmText(""); }}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -353,19 +522,103 @@ export function TabCaisse() {
               Vider la Caisse
             </DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Êtes-vous sûr de vouloir vider la caisse ?
-            Le solde actuel de <strong className="text-foreground">{formatMontant(balance)}</strong> sera remis à 0.
-            Les données historiques sont conservées.
-          </p>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Êtes-vous sûr de vouloir vider la caisse ?
+              Le solde actuel de <strong className="text-foreground">{formatMontant(balance)}</strong> sera remis à 0.
+              Les données historiques sont conservées.
+            </p>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Tapez <strong>VIDER</strong> pour confirmer</Label>
+              <Input
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="VIDER"
+                className="font-mono"
+                data-testid="input-reset-confirm"
+              />
+            </div>
+          </div>
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="secondary" onClick={() => setShowResetModal(false)}>Annuler</Button>
-            <Button variant="destructive" onClick={() => resetMutation.mutate()} disabled={resetMutation.isPending} data-testid="button-confirm-reset">
+            <Button variant="secondary" onClick={() => { setShowResetModal(false); setResetConfirmText(""); }}>Annuler</Button>
+            <Button
+              variant="destructive"
+              onClick={() => resetMutation.mutate()}
+              disabled={resetMutation.isPending || resetConfirmText !== "VIDER"}
+              data-testid="button-confirm-reset"
+            >
               {resetMutation.isPending ? "Remise à zéro..." : "Confirmer"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={showImportModal} onOpenChange={setShowImportModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Upload className="w-5 h-5" />
+              Importer des Transactions
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              Format attendu : <code>date,type,montant</code> (ex: 2026-02-27,Services,50)
+            </p>
+            {csvErrors.length > 0 && (
+              <div className="p-2 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-400 max-h-24 overflow-y-auto">
+                {csvErrors.map((err, i) => <div key={i}>{err}</div>)}
+              </div>
+            )}
+            {csvPreview.length > 0 && (
+              <div className="overflow-x-auto max-h-48 border rounded">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted">
+                    <tr><th className="px-2 py-1 text-left">Date</th><th className="px-2 py-1 text-left">Type</th><th className="px-2 py-1 text-right">Montant</th></tr>
+                  </thead>
+                  <tbody>
+                    {csvPreview.slice(0, 10).map((row, i) => (
+                      <tr key={i} className="border-t"><td className="px-2 py-1">{row.date}</td><td className="px-2 py-1">{row.type}</td><td className="px-2 py-1 text-right">{row.montant} DT</td></tr>
+                    ))}
+                    {csvPreview.length > 10 && <tr><td colSpan={3} className="px-2 py-1 text-center text-muted-foreground">...et {csvPreview.length - 10} autres lignes</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="text-sm font-medium">{csvPreview.length} transactions prêtes à importer</p>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="secondary" onClick={() => setShowImportModal(false)}>Annuler</Button>
+            <Button className="bg-amber-500 text-white" onClick={() => importMutation.mutate(csvPreview)} disabled={csvPreview.length === 0 || importMutation.isPending}>
+              {importMutation.isPending ? "Importation..." : `Importer ${csvPreview.length} transactions`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function SummaryCard({ icon, label, value, color, isCount }: {
+  icon: React.ReactNode; label: string; value: number; color: string; isCount?: boolean;
+}) {
+  const animatedValue = useAnimatedCounter(value);
+  const bgColors: Record<string, string> = {
+    green: "bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800",
+    red: "bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-800",
+    blue: "bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800",
+    amber: "bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800",
+  };
+  const txtColors: Record<string, string> = {
+    green: "text-green-700 dark:text-green-400",
+    red: "text-red-700 dark:text-red-400",
+    blue: "text-blue-700 dark:text-blue-400",
+    amber: "text-amber-700 dark:text-amber-400",
+  };
+  return (
+    <div className={`p-3 rounded-lg border ${bgColors[color] || ""}`}>
+      <div className="flex items-center gap-1.5 mb-1">{icon}<p className="text-xs text-muted-foreground">{label}</p></div>
+      <p className={`text-xl font-bold ${txtColors[color] || ""}`}>{isCount ? animatedValue : formatMontant(animatedValue)}</p>
     </div>
   );
 }

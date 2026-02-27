@@ -5,12 +5,18 @@ export async function seedDatabase() {
   if (!adminExists) {
     await storage.createUser({ username: "admin", password: "dietpi", role: "administrateur" });
     console.log("Seeded admin user");
+  } else if (!adminExists.password.startsWith("$2")) {
+    await storage.updatePassword("admin", adminExists.password);
+    console.log("Migrated admin password to bcrypt");
   }
 
   const employeExists = await storage.getUserByUsername("abdessalem");
   if (!employeExists) {
     await storage.createUser({ username: "abdessalem", password: "youyou", role: "employe" });
     console.log("Seeded employe user");
+  } else if (!employeExists.password.startsWith("$2")) {
+    await storage.updatePassword("abdessalem", employeExists.password);
+    console.log("Migrated employe password to bcrypt");
   }
 
   const txs = await storage.getTransactions();

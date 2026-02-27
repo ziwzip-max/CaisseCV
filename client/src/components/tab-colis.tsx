@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
@@ -12,17 +12,31 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth } from "@/lib/helpers";
 import { exportTableToCSV, printTable } from "@/lib/export";
-import { Plus, Pencil, Trash2, Package, AlertTriangle, Search, CalendarIcon, Tag, Coins, ListChecks, FileText, FileSpreadsheet } from "lucide-react";
+import {
+  Plus, Pencil, Trash2, Package, AlertTriangle, Search, CalendarIcon,
+  Tag, Coins, ListChecks, FileText, FileSpreadsheet, ArrowUpDown, ArrowUp,
+  ArrowDown, ChevronLeft, ChevronRight, Upload
+} from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
 import type { Colis } from "@shared/schema";
 
+type SortKey = "date" | "designation" | "prix" | "etat";
+type SortDir = "asc" | "desc";
+const ROWS_PER_PAGE = 20;
+
 export function TabColis() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
   const { toast } = useToast();
   const { month: curMonth, year: curYear } = getCurrentMonthYear();
   const [selMonth, setSelMonth] = useState(curMonth);
   const [selYear, setSelYear] = useState(curYear);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("date");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [page, setPage] = useState(1);
 
   const [date, setDate] = useState(todayStr());
   const [designation, setDesignation] = useState("");
@@ -30,6 +44,11 @@ export function TabColis() {
   const [etat, setEtat] = useState("En cours");
 
   const [editingColis, setEditingColis] = useState<Colis | null>(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [csvPreview, setCsvPreview] = useState<any[]>([]);
+  const [csvErrors, setCsvErrors] = useState<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const { data: allColis = [], isLoading } = useQuery<Colis[]>({
     queryKey: ["/api/colis"],
   });
@@ -41,9 +60,9 @@ export function TabColis() {
       setDesignation("");
       setPrix("");
       setEtat("En cours");
-      toast({ title: "Colis ajouté" });
+      toast({ title: "Colis ajouté avec succès" });
     },
-    onError: () => toast({ title: "Erreur", variant: "destructive" }),
+    onError: (error: any) => toast({ title: "Erreur lors de l'ajout", description: error.message, variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
@@ -51,9 +70,9 @@ export function TabColis() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/colis"] });
       setEditingColis(null);
-      toast({ title: "Colis modifié" });
+      toast({ title: "Colis modifié avec succès" });
     },
-    onError: () => toast({ title: "Erreur", variant: "destructive" }),
+    onError: (error: any) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
   });
 
   const { deleteWithUndo: undoDeleteColis } = useUndoDelete({
@@ -78,6 +97,87 @@ export function TabColis() {
     addMutation.mutate({ date, designation, prix: p, etat, recupere: false });
   };
 
+  const filteredAndSorted = useMemo(() => {
+    let filtered = [...allColis];
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      filtered = filtered.filter(c => c.designation.toLowerCase().includes(q));
+    }
+    if (filterStatus !== "all") filtered = filtered.filter(c => c.etat === filterStatus);
+    if (filterDateFrom) filtered = filtered.filter(c => c.date >= filterDateFrom);
+    if (filterDateTo) filtered = filtered.filter(c => c.date <= filterDateTo);
+
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === "date") cmp = a.date.localeCompare(b.date);
+      else if (sortKey === "designation") cmp = a.designation.localeCompare(b.designation);
+      else if (sortKey === "prix") cmp = a.prix - b.prix;
+      else if (sortKey === "etat") cmp = a.etat.localeCompare(b.etat);
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return filtered;
+  }, [allColis, searchQuery, filterStatus, filterDateFrom, filterDateTo, sortKey, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / ROWS_PER_PAGE));
+  const paginatedColis = filteredAndSorted.slice((page - 1) * ROWS_PER_PAGE, page * ROWS_PER_PAGE);
+
+  useEffect(() => { setPage(1); }, [searchQuery, filterStatus, filterDateFrom, filterDateTo, sortKey, sortDir]);
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(key); setSortDir("desc"); }
+    setPage(1);
+  };
+
+  const SortIcon = ({ col }: { col: SortKey }) => {
+    if (sortKey !== col) return <ArrowUpDown className="w-3 h-3 ml-1 opacity-30" />;
+    return sortDir === "asc" ? <ArrowUp className="w-3 h-3 ml-1" /> : <ArrowDown className="w-3 h-3 ml-1" />;
+  };
+
+  const handleCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const { parseCSV } = await import("@/lib/csv-parser");
+      const text = ev.target?.result as string;
+      const parsed = parseCSV(text);
+      if (parsed.length < 2) { setCsvErrors(["Le fichier est vide"]); return; }
+      const rows: any[] = [];
+      const errors: string[] = [];
+      for (let i = 1; i < parsed.length; i++) {
+        const cols = parsed[i];
+        if (cols.length < 4) { errors.push(`Ligne ${i + 1}: pas assez de colonnes`); continue; }
+        const [d, des, prixStr, et] = cols;
+        const p = parseInt(prixStr);
+        if (!d.match(/^\d{4}-\d{2}-\d{2}$/)) { errors.push(`Ligne ${i + 1}: date invalide`); continue; }
+        if (!des) { errors.push(`Ligne ${i + 1}: désignation vide`); continue; }
+        if (isNaN(p) || p < 1) { errors.push(`Ligne ${i + 1}: prix invalide`); continue; }
+        const validEtat = ["En cours", "Livré", "Annulé"].includes(et) ? et : "En cours";
+        rows.push({ date: d, designation: des, prix: p, etat: validEtat, recupere: false });
+      }
+      setCsvPreview(rows);
+      setCsvErrors(errors);
+      setShowImportModal(true);
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const importMutation = useMutation({
+    mutationFn: async (data: any[]) => {
+      await apiRequest("POST", "/api/colis/bulk", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/colis"] });
+      setShowImportModal(false);
+      setCsvPreview([]);
+      setCsvErrors([]);
+      toast({ title: `${csvPreview.length} colis importés avec succès` });
+    },
+    onError: () => toast({ title: "Erreur lors de l'import", variant: "destructive" }),
+  });
+
   const monthColis = allColis.filter(c => dateMatchesMonth(c.date, selMonth, selYear));
   const livres = monthColis.filter(c => c.etat === "Livré");
   const annulesNonRecup = monthColis.filter(c => c.etat === "Annulé" && !c.recupere);
@@ -85,13 +185,13 @@ export function TabColis() {
 
   const exportPDF = () => {
     const headers = ["Date", "Désignation", "Prix (DT)", "État", "Récupéré"];
-    const rows = allColis.map(c => [formatDateFR(c.date), c.designation, `${c.prix}`, c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
+    const rows = filteredAndSorted.map(c => [formatDateFR(c.date), c.designation, `${c.prix}`, c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
     printTable("Suivi des Colis", headers, rows, [], "");
   };
 
   const exportExcel = () => {
     const headers = ["Date", "Désignation", "Prix (DT)", "État", "Récupéré"];
-    const rows = allColis.map(c => [formatDateFR(c.date), c.designation, `${c.prix}`, c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
+    const rows = filteredAndSorted.map(c => [formatDateFR(c.date), c.designation, `${c.prix}`, c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
     exportTableToCSV("Suivi des Colis", headers, rows, [], "registre_colis.csv");
   };
 
@@ -103,6 +203,15 @@ export function TabColis() {
           Suivi des Colis
         </h2>
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <>
+              <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
+              <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()} data-testid="button-import-csv-colis">
+                <Upload className="w-3.5 h-3.5 mr-1" />
+                Importer CSV
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="outline" onClick={exportPDF} data-testid="button-export-pdf-colis">
             <FileText className="w-3.5 h-3.5 mr-1" />
             PDF
@@ -173,110 +282,146 @@ export function TabColis() {
               <Package className="w-4 h-4" />
               Liste des Colis
             </CardTitle>
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                placeholder="Rechercher par désignation..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 h-8 text-sm"
-                data-testid="input-search-colis"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-48">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  placeholder="Rechercher..."
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+                  className="pl-8 h-8 text-sm"
+                  data-testid="input-search-colis"
+                />
+              </div>
+              <Select value={filterStatus} onValueChange={(v) => { setFilterStatus(v); setPage(1); }}>
+                <SelectTrigger className="w-[110px] h-8 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Tous</SelectItem>
+                  <SelectItem value="En cours">En cours</SelectItem>
+                  <SelectItem value="Livré">Livré</SelectItem>
+                  <SelectItem value="Annulé">Annulé</SelectItem>
+                </SelectContent>
+              </Select>
+              <Input type="date" value={filterDateFrom} onChange={(e) => { setFilterDateFrom(e.target.value); setPage(1); }} className="w-[130px] h-8 text-xs" />
+              <Input type="date" value={filterDateTo} onChange={(e) => { setFilterDateTo(e.target.value); setPage(1); }} className="w-[130px] h-8 text-xs" />
             </div>
           </div>
         </CardHeader>
         <CardContent>
           {isLoading ? (
             <div className="flex justify-center py-8"><div className="w-6 h-6 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" /></div>
-          ) : allColis.length === 0 ? (
-            <p className="text-center text-muted-foreground py-8">Aucun colis</p>
-          ) : (() => {
-            const filtered = allColis.filter(c =>
-              c.designation.toLowerCase().includes(searchQuery.toLowerCase())
-            );
-            return filtered.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">Aucun colis trouvé pour « {searchQuery} »</p>
-            ) : (
-            <div className="overflow-x-auto -mx-6">
-              <table className="w-full min-w-[700px] text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/50">
-                    <th className="text-left px-4 py-2 font-medium">Date</th>
-                    <th className="text-left px-4 py-2 font-medium">Désignation</th>
-                    <th className="text-right px-4 py-2 font-medium">Prix (DT)</th>
-                    <th className="text-center px-4 py-2 font-medium">État</th>
-                    <th className="text-center px-4 py-2 font-medium">Récupéré</th>
-                    {isAdmin && <th className="text-center px-4 py-2 font-medium">Actions</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((c) => (
-                    <tr key={c.id} className="border-b last:border-b-0">
-                      <td className="px-4 py-2.5">{formatDateFR(c.date)}</td>
-                      <td className="px-4 py-2.5">{c.designation}</td>
-                      <td className="px-4 py-2.5 text-right font-medium">{c.prix} DT</td>
-                      <td className="px-4 py-2.5 text-center">
-                        <Select
-                          value={c.etat}
-                          onValueChange={(val) => updateEtatMutation.mutate({ id: c.id, etat: val, recupere: val === "Annulé" ? c.recupere : false })}
-                        >
-                          <SelectTrigger className="w-[130px] mx-auto border-0 bg-transparent p-0 shadow-none">
-                            <span className={`inline-block w-full text-center px-3 py-1 rounded-md text-xs font-semibold ${
-                              c.etat === "En cours" ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300" :
-                              c.etat === "Livré" ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300" :
-                              "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-                            }`}>
-                              {c.etat}
-                            </span>
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="En cours">
-                              <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-500" /> En cours</span>
-                            </SelectItem>
-                            <SelectItem value="Livré">
-                              <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-green-500" /> Livré</span>
-                            </SelectItem>
-                            <SelectItem value="Annulé">
-                              <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-red-500" /> Annulé</span>
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </td>
-                      <td className="px-4 py-2.5 text-center">
-                        {c.etat === "Annulé" ? (
-                          <div className="flex items-center justify-center gap-2">
-                            <Switch
-                              checked={c.recupere}
-                              onCheckedChange={(checked) => updateEtatMutation.mutate({ id: c.id, etat: c.etat, recupere: checked })}
-                              data-testid={`switch-recupere-${c.id}`}
-                            />
-                            <span className={`text-xs font-medium ${c.recupere ? "text-green-600 dark:text-green-400" : "text-muted-foreground"}`}>
-                              {c.recupere ? "Oui" : "Non"}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </td>
-                      {isAdmin && (
-                        <td className="px-4 py-2.5 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <Button size="icon" variant="ghost" onClick={() => setEditingColis(c)} data-testid={`button-edit-colis-${c.id}`}>
-                              <Pencil className="w-3.5 h-3.5" />
-                            </Button>
-                            <Button size="icon" variant="ghost" onClick={() => undoDeleteColis(c.id, c)} data-testid={`button-delete-colis-${c.id}`}>
-                              <Trash2 className="w-3.5 h-3.5 text-destructive" />
-                            </Button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          ) : filteredAndSorted.length === 0 ? (
+            <div className="text-center py-8">
+              <Package className="w-10 h-10 mx-auto text-muted-foreground/30 mb-2" />
+              <p className="text-muted-foreground text-sm">Aucun colis trouvé</p>
+              {(searchQuery || filterStatus !== "all" || filterDateFrom || filterDateTo) && (
+                <p className="text-xs text-muted-foreground mt-1">Essayez de modifier les filtres</p>
+              )}
             </div>
-            );
-          })()}
+          ) : (
+            <>
+              <div className="overflow-x-auto -mx-6">
+                <table className="w-full min-w-[700px] text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/50">
+                      <th className="text-left px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("date")}>
+                        <span className="flex items-center">Date <SortIcon col="date" /></span>
+                      </th>
+                      <th className="text-left px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("designation")}>
+                        <span className="flex items-center">Désignation <SortIcon col="designation" /></span>
+                      </th>
+                      <th className="text-right px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("prix")}>
+                        <span className="flex items-center justify-end">Prix (DT) <SortIcon col="prix" /></span>
+                      </th>
+                      <th className="text-center px-4 py-2 font-medium cursor-pointer select-none" onClick={() => handleSort("etat")}>
+                        <span className="flex items-center justify-center">État <SortIcon col="etat" /></span>
+                      </th>
+                      <th className="text-center px-4 py-2 font-medium">Récupéré</th>
+                      {isAdmin && <th className="text-center px-4 py-2 font-medium">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedColis.map((c) => (
+                      <tr key={c.id} className="border-b last:border-b-0">
+                        <td className="px-4 py-2.5">{formatDateFR(c.date)}</td>
+                        <td className="px-4 py-2.5">{c.designation}</td>
+                        <td className="px-4 py-2.5 text-right font-medium">{c.prix} DT</td>
+                        <td className="px-4 py-2.5 text-center">
+                          <Select
+                            value={c.etat}
+                            onValueChange={(val) => updateEtatMutation.mutate({ id: c.id, etat: val, recupere: val === "Annulé" ? c.recupere : false })}
+                          >
+                            <SelectTrigger className="w-[130px] mx-auto border-0 bg-transparent p-0 shadow-none">
+                              <span className={`inline-block w-full text-center px-3 py-1 rounded-md text-xs font-semibold ${
+                                c.etat === "En cours" ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300" :
+                                c.etat === "Livré" ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300" :
+                                "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                              }`}>
+                                {c.etat}
+                              </span>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="En cours">
+                                <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-blue-500" /> En cours</span>
+                              </SelectItem>
+                              <SelectItem value="Livré">
+                                <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-green-500" /> Livré</span>
+                              </SelectItem>
+                              <SelectItem value="Annulé">
+                                <span className="flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-red-500" /> Annulé</span>
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="px-4 py-2.5 text-center">
+                          {c.etat === "Annulé" ? (
+                            <div className="flex items-center justify-center gap-2">
+                              <Switch
+                                checked={c.recupere}
+                                onCheckedChange={(checked) => updateEtatMutation.mutate({ id: c.id, etat: c.etat, recupere: checked })}
+                                data-testid={`switch-recupere-${c.id}`}
+                              />
+                              <span className={`text-xs font-medium ${c.recupere ? "text-green-600 dark:text-green-400" : "text-muted-foreground"}`}>
+                                {c.recupere ? "Oui" : "Non"}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        {isAdmin && (
+                          <td className="px-4 py-2.5 text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Button size="icon" variant="ghost" onClick={() => setEditingColis(c)} data-testid={`button-edit-colis-${c.id}`}>
+                                <Pencil className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button size="icon" variant="ghost" onClick={() => undoDeleteColis(c.id, c)} data-testid={`button-delete-colis-${c.id}`}>
+                                <Trash2 className="w-3.5 h-3.5 text-destructive" />
+                              </Button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between mt-3 pt-3 border-t text-xs text-muted-foreground">
+                  <span>{filteredAndSorted.length} colis</span>
+                  <div className="flex items-center gap-1">
+                    <Button size="icon" variant="ghost" className="h-7 w-7" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </Button>
+                    <span className="px-2">Page {page} / {totalPages}</span>
+                    <Button size="icon" variant="ghost" className="h-7 w-7" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </CardContent>
       </Card>
 
@@ -344,6 +489,48 @@ export function TabColis() {
         </Dialog>
       )}
 
+      <Dialog open={showImportModal} onOpenChange={setShowImportModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Upload className="w-5 h-5" />
+              Importer des Colis
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              Format : <code>date,designation,prix,etat</code> (ex: 2026-02-27,Cartouche,85,En cours)
+            </p>
+            {csvErrors.length > 0 && (
+              <div className="p-2 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-400 max-h-24 overflow-y-auto">
+                {csvErrors.map((err, i) => <div key={i}>{err}</div>)}
+              </div>
+            )}
+            {csvPreview.length > 0 && (
+              <div className="overflow-x-auto max-h-48 border rounded">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted">
+                    <tr><th className="px-2 py-1 text-left">Date</th><th className="px-2 py-1 text-left">Désignation</th><th className="px-2 py-1 text-right">Prix</th><th className="px-2 py-1 text-center">État</th></tr>
+                  </thead>
+                  <tbody>
+                    {csvPreview.slice(0, 10).map((row, i) => (
+                      <tr key={i} className="border-t"><td className="px-2 py-1">{row.date}</td><td className="px-2 py-1">{row.designation}</td><td className="px-2 py-1 text-right">{row.prix} DT</td><td className="px-2 py-1 text-center">{row.etat}</td></tr>
+                    ))}
+                    {csvPreview.length > 10 && <tr><td colSpan={4} className="px-2 py-1 text-center text-muted-foreground">...et {csvPreview.length - 10} autres</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="text-sm font-medium">{csvPreview.length} colis prêts à importer</p>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="secondary" onClick={() => setShowImportModal(false)}>Annuler</Button>
+            <Button className="bg-amber-500 text-white" onClick={() => importMutation.mutate(csvPreview)} disabled={csvPreview.length === 0 || importMutation.isPending}>
+              {importMutation.isPending ? "Importation..." : `Importer ${csvPreview.length} colis`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

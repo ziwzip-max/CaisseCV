@@ -55,10 +55,11 @@ export function TabAttendance() {
     mutationFn: async (data: { date: string; employe: string; status: string; note: string | null }) => {
       await apiRequest("POST", "/api/attendance", data);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      toast({ title: "✅ Présence mise à jour", description: `Statut changé en « ${variables.status} ».` });
     },
-    onError: () => toast({ title: "Erreur", variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Erreur de mise à jour", description: error.message || "Impossible de modifier le statut de présence. Veuillez réessayer.", variant: "destructive" }),
   });
 
   const handleCycleStatus = (dateStr: string, currentStatus: string) => {

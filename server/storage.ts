@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { eq, desc, and, gte, sql } from "drizzle-orm";
+import bcrypt from "bcrypt";
 import {
   users, transactions, caisseResets, colis, factures, salaires,
   salaryConfig, attendance, dailyNotes, stickyNotes,
@@ -19,6 +20,18 @@ export interface IStorage {
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updatePassword(username: string, password: string): Promise<void>;
+  verifyPassword(storedHash: string, plaintext: string): Promise<boolean>;
+  bulkCreateTransactions(txs: InsertTransaction[]): Promise<Transaction[]>;
+  bulkCreateColis(items: InsertColis[]): Promise<Colis[]>;
+  restoreBackup(data: {
+    transactions?: InsertTransaction[];
+    colis?: InsertColis[];
+    factures?: InsertFacture[];
+    salaires?: InsertSalaire[];
+    salaryConfig?: InsertSalaryConfig[];
+    attendance?: InsertAttendance[];
+    dailyNotes?: InsertDailyNote[];
+  }): Promise<void>;
 
   getTransactions(): Promise<Transaction[]>;
   createTransaction(tx: InsertTransaction): Promise<Transaction>;
@@ -73,12 +86,49 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createUser(user: InsertUser): Promise<User> {
-    const [created] = await db.insert(users).values(user).returning();
+    const hashedPassword = await bcrypt.hash(user.password, 10);
+    const [created] = await db.insert(users).values({ ...user, password: hashedPassword }).returning();
     return created;
   }
 
   async updatePassword(username: string, password: string): Promise<void> {
-    await db.update(users).set({ password }).where(eq(users.username, username));
+    const hashedPassword = await bcrypt.hash(password, 10);
+    await db.update(users).set({ password: hashedPassword }).where(eq(users.username, username));
+  }
+
+  async verifyPassword(storedHash: string, plaintext: string): Promise<boolean> {
+    if (storedHash.startsWith("$2")) {
+      return bcrypt.compare(plaintext, storedHash);
+    }
+    return storedHash === plaintext;
+  }
+
+  async bulkCreateTransactions(txs: InsertTransaction[]): Promise<Transaction[]> {
+    if (txs.length === 0) return [];
+    return db.insert(transactions).values(txs).returning();
+  }
+
+  async bulkCreateColis(items: InsertColis[]): Promise<Colis[]> {
+    if (items.length === 0) return [];
+    return db.insert(colis).values(items).returning();
+  }
+
+  async restoreBackup(data: {
+    transactions?: InsertTransaction[];
+    colis?: InsertColis[];
+    factures?: InsertFacture[];
+    salaires?: InsertSalaire[];
+    salaryConfig?: InsertSalaryConfig[];
+    attendance?: InsertAttendance[];
+    dailyNotes?: InsertDailyNote[];
+  }): Promise<void> {
+    if (data.transactions?.length) await db.insert(transactions).values(data.transactions);
+    if (data.colis?.length) await db.insert(colis).values(data.colis);
+    if (data.factures?.length) await db.insert(factures).values(data.factures);
+    if (data.salaires?.length) await db.insert(salaires).values(data.salaires);
+    if (data.salaryConfig?.length) await db.insert(salaryConfig).values(data.salaryConfig);
+    if (data.attendance?.length) await db.insert(attendance).values(data.attendance);
+    if (data.dailyNotes?.length) await db.insert(dailyNotes).values(data.dailyNotes);
   }
 
   async getTransactions(): Promise<Transaction[]> {

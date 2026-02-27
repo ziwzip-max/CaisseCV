@@ -127,9 +127,9 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/factures"] });
       setRef(""); setFournisseur(""); setMatricule(""); setMontantTtc(""); setNote("");
-      toast({ title: "Facture ajoutée" });
+      toast({ title: "✅ Facture ajoutée", description: "La facture a été enregistrée avec succès." });
     },
-    onError: () => toast({ title: "Erreur", variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Erreur lors de l'ajout de la facture", description: error.message || "Impossible d'ajouter la facture. Veuillez réessayer.", variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
@@ -137,8 +137,9 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/factures"] });
       setEditingFacture(null);
-      toast({ title: "Facture modifiée" });
+      toast({ title: "✅ Facture modifiée", description: "Les modifications ont été enregistrées." });
     },
+    onError: (error: Error) => toast({ title: "Erreur lors de la modification", description: error.message || "Impossible de modifier la facture. Veuillez réessayer.", variant: "destructive" }),
   });
 
   const { deleteWithUndo: undoDeleteFacture } = useUndoDelete({
@@ -281,8 +282,9 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salary-config"] });
       setSalaryInput("");
-      toast({ title: "Salaire mensuel défini" });
+      toast({ title: "✅ Salaire mensuel défini", description: "La configuration du salaire a été mise à jour." });
     },
+    onError: (error: Error) => toast({ title: "Erreur de configuration", description: error.message || "Impossible de définir le salaire mensuel. Veuillez réessayer.", variant: "destructive" }),
   });
 
   const handleSetSalary = (e: React.FormEvent) => {
@@ -297,9 +299,9 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salaires"] });
       setMotif(""); setMontant("");
-      toast({ title: "Acompte ajouté" });
+      toast({ title: "✅ Acompte ajouté", description: "L'acompte a été enregistré avec succès." });
     },
-    onError: () => toast({ title: "Erreur", variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Erreur lors de l'ajout de l'acompte", description: error.message || "Impossible d'ajouter l'acompte. Veuillez réessayer.", variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
@@ -307,8 +309,9 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salaires"] });
       setEditingSalaire(null);
-      toast({ title: "Acompte modifié" });
+      toast({ title: "✅ Acompte modifié", description: "Les modifications ont été enregistrées." });
     },
+    onError: (error: Error) => toast({ title: "Erreur lors de la modification", description: error.message || "Impossible de modifier l'acompte. Veuillez réessayer.", variant: "destructive" }),
   });
 
   const { deleteWithUndo: undoDeleteSalaire } = useUndoDelete({

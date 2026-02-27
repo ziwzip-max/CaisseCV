@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
-import { apiRequest } from "@/lib/queryClient";
-import { Lock, Database, Download } from "lucide-react";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { Lock, Database, Download, Upload, AlertTriangle } from "lucide-react";
 
 interface Props {
   onClose: () => void;
@@ -18,6 +18,8 @@ export function SettingsModal({ onClose }: Props) {
   const [adminPw, setAdminPw] = useState("");
   const [employePw, setEmployePw] = useState("");
   const [loading, setLoading] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleSave = async () => {
     setLoading(true);
@@ -51,6 +53,23 @@ export function SettingsModal({ onClose }: Props) {
     } catch {
       toast({ title: "Erreur lors de la sauvegarde", variant: "destructive" });
     }
+  };
+
+  const handleRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRestoring(true);
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      await apiRequest("POST", "/api/restore", data);
+      queryClient.invalidateQueries();
+      toast({ title: "Restauration effectuée avec succès" });
+    } catch {
+      toast({ title: "Erreur lors de la restauration", variant: "destructive" });
+    }
+    setRestoring(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   return (
@@ -97,12 +116,36 @@ export function SettingsModal({ onClose }: Props) {
                   Sauvegarde & Restauration
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  Téléchargez une copie de toutes vos données au format JSON.
+                  Téléchargez une copie de toutes vos données ou restaurez depuis un fichier de sauvegarde.
                 </p>
-                <Button variant="outline" onClick={handleBackup} className="w-full" data-testid="button-backup">
-                  <Download className="w-4 h-4 mr-2" />
-                  Télécharger la sauvegarde (JSON)
-                </Button>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="outline" onClick={handleBackup} data-testid="button-backup">
+                    <Download className="w-4 h-4 mr-2" />
+                    Sauvegarder
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={restoring}
+                    data-testid="button-restore"
+                  >
+                    <Upload className="w-4 h-4 mr-2" />
+                    {restoring ? "Restauration..." : "Restaurer"}
+                  </Button>
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json"
+                  className="hidden"
+                  onChange={handleRestore}
+                />
+                <div className="flex items-start gap-2 p-2 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 mt-0.5 flex-shrink-0" />
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    La restauration ajoute les données sans supprimer les existantes.
+                  </p>
+                </div>
               </div>
             </div>
           ) : (

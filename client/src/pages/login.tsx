@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Store, LogIn, Eye, EyeOff } from "lucide-react";
 
 export default function LoginPage() {
@@ -11,6 +12,7 @@ export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -26,24 +28,24 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-amber-50 via-white to-orange-50 dark:from-neutral-950 dark:via-neutral-900 dark:to-neutral-950 p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-500 text-white mb-4">
+    <div className="login-bg min-h-screen flex items-center justify-center p-4">
+      <div className="w-full max-w-md login-form-enter">
+        <div className="text-center mb-8 login-form-enter login-form-enter-delay-1">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-500 text-white mb-4 login-icon-float">
             <Store className="w-8 h-8" />
           </div>
           <h1 className="text-3xl font-bold text-foreground tracking-tight">Registre de Caisse</h1>
           <p className="text-muted-foreground mt-2">Vente & Services</p>
         </div>
 
-        <Card>
+        <Card className="login-form-enter login-form-enter-delay-2">
           <CardHeader className="pb-4">
             <CardTitle className="text-xl text-center">Connexion</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div className="p-3 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm" data-testid="text-login-error">
+                <div className="p-3 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 text-sm login-shake" data-testid="text-login-error">
                   {error}
                 </div>
               )}
@@ -86,6 +88,17 @@ export default function LoginPage() {
                 </div>
               </div>
 
+              <div className="flex items-center space-x-2">
+                <Checkbox
+                  id="remember"
+                  checked={rememberMe}
+                  onCheckedChange={(checked) => setRememberMe(checked === true)}
+                />
+                <Label htmlFor="remember" className="text-sm font-normal cursor-pointer">
+                  Se souvenir de moi
+                </Label>
+              </div>
+
               <Button
                 type="submit"
                 className="w-full bg-amber-500 text-white"
@@ -108,7 +121,7 @@ export default function LoginPage() {
           </CardContent>
         </Card>
 
-        <p className="text-center text-xs text-muted-foreground mt-6">
+        <p className="text-center text-xs text-muted-foreground mt-6 login-form-enter login-form-enter-delay-3">
           &copy; 2026 Registre de Caisse — Papeterie
         </p>
       </div>

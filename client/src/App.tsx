@@ -3,11 +3,13 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { useWebSocket } from "@/hooks/use-websocket";
 import LoginPage from "@/pages/login";
 import Dashboard from "@/pages/dashboard";
 
 function AppContent() {
   const { user, loading } = useAuth();
+  useWebSocket();
 
   if (loading) {
     return (

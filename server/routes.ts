@@ -1,11 +1,21 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { type Server } from "http";
 import session from "express-session";
-import memorystore from "memorystore";
+import connectPgSimple from "connect-pg-simple";
+import pg from "pg";
+import rateLimit from "express-rate-limit";
+import { WebSocketServer, WebSocket } from "ws";
+import { z } from "zod";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
+import {
+  insertTransactionSchema,
+  insertColisSchema,
+  insertFactureSchema,
+  insertSalaireSchema,
+} from "@shared/schema";
 
-const MemoryStore = memorystore(session);
+const PgStore = connectPgSimple(session);
 
 declare module "express-session" {
   interface SessionData {
@@ -31,26 +41,82 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+function validate(schema: z.ZodSchema) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const result = schema.safeParse(req.body);
+    if (!result.success) {
+      const errors = result.error.flatten();
+      return res.status(400).json({ message: "Données invalides", errors: errors.fieldErrors });
+    }
+    req.body = result.data;
+    next();
+  };
+}
+
+let wss: WebSocketServer;
+
+function broadcast(type: string, payload?: any) {
+  if (!wss) return;
+  const message = JSON.stringify({ type, payload });
+  wss.clients.forEach((client) => {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(message);
+    }
+  });
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  const sessionPool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
   app.use(
     session({
       secret: process.env.SESSION_SECRET || "registre-de-caisse-secret-key",
       resave: false,
       saveUninitialized: false,
-      store: new MemoryStore({ checkPeriod: 86400000 }),
+      store: new PgStore({
+        pool: sessionPool,
+        createTableIfMissing: true,
+      }),
       cookie: { maxAge: 7 * 24 * 60 * 60 * 1000, secure: false },
     })
   );
 
+  wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+
+  const loginLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 5,
+    message: { message: "Trop de tentatives de connexion, réessayez dans une minute." },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  const apiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 200,
+    message: { message: "Trop de requêtes, réessayez dans un instant." },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  app.use("/api/", apiLimiter);
+
   await seedDatabase();
 
-  app.post("/api/auth/login", async (req, res) => {
+  app.post("/api/auth/login", loginLimiter, async (req, res) => {
     const { username, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ message: "Nom d'utilisateur et mot de passe requis" });
+    }
     const user = await storage.getUserByUsername(username);
-    if (!user || user.password !== password) {
+    if (!user) {
+      return res.status(401).json({ message: "Identifiants incorrects" });
+    }
+    const valid = await storage.verifyPassword(user.password, password);
+    if (!valid) {
       return res.status(401).json({ message: "Identifiants incorrects" });
     }
     req.session.userId = user.id;
@@ -70,8 +136,10 @@ export async function registerRoutes(
   });
 
   app.put("/api/auth/password", requireAdmin, async (req, res) => {
-    const { username, password } = req.body;
-    await storage.updatePassword(username, password);
+    const schema = z.object({ username: z.string().min(1), password: z.string().min(3) });
+    const result = schema.safeParse(req.body);
+    if (!result.success) return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
+    await storage.updatePassword(result.data.username, result.data.password);
     res.json({ ok: true });
   });
 
@@ -80,20 +148,34 @@ export async function registerRoutes(
     res.json(txs);
   });
 
-  app.post("/api/transactions", requireAuth, async (req, res) => {
+  app.post("/api/transactions", requireAuth, validate(insertTransactionSchema), async (req, res) => {
     const tx = await storage.createTransaction(req.body);
+    broadcast("transaction:created", tx);
     res.json(tx);
+  });
+
+  app.post("/api/transactions/bulk", requireAdmin, async (req, res) => {
+    const schema = z.array(insertTransactionSchema);
+    const result = schema.safeParse(req.body);
+    if (!result.success) return res.status(400).json({ message: "Données invalides", errors: result.error.flatten() });
+    const created = await storage.bulkCreateTransactions(result.data);
+    broadcast("transaction:bulk", { count: created.length });
+    res.json(created);
   });
 
   app.put("/api/transactions/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const tx = await storage.updateTransaction(id, req.body);
+    if (tx) broadcast("transaction:updated", tx);
     res.json(tx);
   });
 
   app.delete("/api/transactions/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteTransaction(id);
+    broadcast("transaction:deleted", { id });
     res.json({ ok: true });
   });
 
@@ -107,6 +189,7 @@ export async function registerRoutes(
     const allTx = await storage.getTransactions();
     const lastTxId = allTx.length > 0 ? Math.max(...allTx.map(t => t.id)) : 0;
     await storage.createReset({ resetDate: new Date(), resetBy: user?.username || "admin", lastTxId });
+    broadcast("caisse:reset");
     res.json({ ok: true });
   });
 
@@ -115,27 +198,43 @@ export async function registerRoutes(
     res.json(all);
   });
 
-  app.post("/api/colis", requireAuth, async (req, res) => {
+  app.post("/api/colis", requireAuth, validate(insertColisSchema), async (req, res) => {
     const c = await storage.createColis(req.body);
+    broadcast("colis:created", c);
     res.json(c);
+  });
+
+  app.post("/api/colis/bulk", requireAdmin, async (req, res) => {
+    const schema = z.array(insertColisSchema);
+    const result = schema.safeParse(req.body);
+    if (!result.success) return res.status(400).json({ message: "Données invalides", errors: result.error.flatten() });
+    const created = await storage.bulkCreateColis(result.data);
+    broadcast("colis:bulk", { count: created.length });
+    res.json(created);
   });
 
   app.put("/api/colis/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const c = await storage.updateColis(id, req.body);
+    if (c) broadcast("colis:updated", c);
     res.json(c);
   });
 
   app.patch("/api/colis/:id/etat", requireAuth, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const { etat, recupere } = req.body;
     await storage.updateColisEtat(id, etat, !!recupere);
+    broadcast("colis:etat", { id, etat, recupere });
     res.json({ ok: true });
   });
 
   app.delete("/api/colis/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteColis(id);
+    broadcast("colis:deleted", { id });
     res.json({ ok: true });
   });
 
@@ -144,20 +243,25 @@ export async function registerRoutes(
     res.json(all);
   });
 
-  app.post("/api/factures", requireAuth, async (req, res) => {
+  app.post("/api/factures", requireAuth, validate(insertFactureSchema), async (req, res) => {
     const f = await storage.createFacture(req.body);
+    broadcast("facture:created", f);
     res.json(f);
   });
 
   app.put("/api/factures/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const f = await storage.updateFacture(id, req.body);
+    if (f) broadcast("facture:updated", f);
     res.json(f);
   });
 
   app.delete("/api/factures/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteFacture(id);
+    broadcast("facture:deleted", { id });
     res.json({ ok: true });
   });
 
@@ -166,20 +270,25 @@ export async function registerRoutes(
     res.json(all);
   });
 
-  app.post("/api/salaires", requireAuth, async (req, res) => {
+  app.post("/api/salaires", requireAuth, validate(insertSalaireSchema), async (req, res) => {
     const s = await storage.createSalaire(req.body);
+    broadcast("salaire:created", s);
     res.json(s);
   });
 
   app.put("/api/salaires/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const s = await storage.updateSalaire(id, req.body);
+    if (s) broadcast("salaire:updated", s);
     res.json(s);
   });
 
   app.delete("/api/salaires/:id", requireAdmin, async (req, res) => {
     const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteSalaire(id);
+    broadcast("salaire:deleted", { id });
     res.json({ ok: true });
   });
 
@@ -323,19 +432,106 @@ export async function registerRoutes(
   });
 
   app.get("/api/backup", requireAdmin, async (_req, res) => {
+    const txs = await storage.getTransactions();
+    const colisData = await storage.getAllColis();
+    const facturesData = await storage.getAllFactures();
+    const salairesData = await storage.getAllSalaires();
+    const salaryConfigData = await storage.getSalaryConfigs();
+    const attendanceData = await storage.getAttendance();
+    const dailyNotesData = await storage.getDailyNotes();
+
     const data = {
       exportDate: new Date().toISOString(),
-      transactions: await storage.getTransactions(),
-      colis: await storage.getAllColis(),
-      factures: await storage.getAllFactures(),
-      salaires: await storage.getAllSalaires(),
-      salaryConfig: await storage.getSalaryConfigs(),
-      attendance: await storage.getAttendance(),
-      dailyNotes: await storage.getDailyNotes(),
+      version: "1.0",
+      summary: {
+        transactions: txs.length,
+        colis: colisData.length,
+        factures: facturesData.length,
+        salaires: salairesData.length,
+        salaryConfig: salaryConfigData.length,
+        attendance: attendanceData.length,
+        dailyNotes: dailyNotesData.length,
+      },
+      transactions: txs,
+      colis: colisData,
+      factures: facturesData,
+      salaires: salairesData,
+      salaryConfig: salaryConfigData,
+      attendance: attendanceData,
+      dailyNotes: dailyNotesData,
     };
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Content-Disposition", `attachment; filename=backup_registre_${new Date().toISOString().slice(0, 10)}.json`);
     res.json(data);
+  });
+
+  const restoreTransactionSchema = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    type: z.string().min(1),
+    description: z.string().optional().default(""),
+    montant: z.number().int().positive(),
+    createdBy: z.string().optional().default("import"),
+    created_by: z.string().optional(),
+  }).transform(t => ({
+    date: t.date, type: t.type, description: t.description || t.type,
+    montant: t.montant, createdBy: t.createdBy || t.created_by || "import",
+  }));
+
+  const restoreColisSchema = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    designation: z.string().min(1),
+    prix: z.number().int().positive(),
+    etat: z.enum(["En cours", "Livré", "Annulé"]).optional().default("En cours"),
+    recupere: z.boolean().optional().default(false),
+  });
+
+  const restoreFactureSchema = z.object({
+    ref: z.string().min(1),
+    dateFact: z.string().optional(), date_fact: z.string().optional(),
+    fournisseur: z.string().min(1),
+    matricule: z.string().min(1),
+    montantTtc: z.number().int().positive().optional(), montant_ttc: z.number().int().positive().optional(),
+    datePaiement: z.string().optional(), date_paiement: z.string().optional(),
+    note: z.string().nullable().optional(),
+  }).transform(f => ({
+    ref: f.ref, dateFact: f.dateFact || f.date_fact || "",
+    fournisseur: f.fournisseur, matricule: f.matricule,
+    montantTtc: f.montantTtc || f.montant_ttc || 0,
+    datePaiement: f.datePaiement || f.date_paiement || "",
+    note: f.note || null,
+  }));
+
+  const restoreSalaireSchema = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    motif: z.string().min(1),
+    montant: z.number().int().positive(),
+    employe: z.string().optional().default("abdessalem"),
+  });
+
+  const restoreBackupSchema = z.object({
+    transactions: z.array(restoreTransactionSchema).optional().default([]),
+    colis: z.array(restoreColisSchema).optional().default([]),
+    factures: z.array(restoreFactureSchema).optional().default([]),
+    salaires: z.array(restoreSalaireSchema).optional().default([]),
+  }).passthrough();
+
+  app.post("/api/restore", requireAdmin, async (req, res) => {
+    try {
+      const parsed = restoreBackupSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Format de sauvegarde invalide", errors: parsed.error.flatten() });
+      }
+      const toInsert: any = {};
+      if (parsed.data.transactions.length) toInsert.transactions = parsed.data.transactions;
+      if (parsed.data.colis.length) toInsert.colis = parsed.data.colis;
+      if (parsed.data.factures.length) toInsert.factures = parsed.data.factures;
+      if (parsed.data.salaires.length) toInsert.salaires = parsed.data.salaires;
+      await storage.restoreBackup(toInsert);
+      broadcast("backup:restored");
+      res.json({ ok: true, message: "Restauration effectuée avec succès" });
+    } catch (error: any) {
+      res.status(500).json({ message: "Erreur lors de la restauration: " + (error.message || "erreur inconnue") });
+    }
   });
 
   return httpServer;
