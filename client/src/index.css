@@ -165,6 +165,82 @@
   --destructive-border: hsl(from hsl(var(--destructive)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
 }
 
+/* THEME: Bleu Ardoise — light */
+:root.theme-bleu {
+  --primary: 215 55% 42%;
+  --primary-foreground: 215 10% 98%;
+  --ring: 215 55% 52%;
+  --sidebar-primary: 215 55% 52%;
+  --sidebar-primary-foreground: 215 5% 98%;
+  --sidebar-ring: 215 55% 52%;
+  --sidebar-accent: 215 30% 90%;
+  --sidebar-accent-foreground: 215 30% 15%;
+  --secondary: 215 20% 90%;
+  --secondary-foreground: 215 20% 12%;
+  --muted: 215 10% 92%;
+  --muted-foreground: 215 8% 35%;
+  --accent: 215 15% 94%;
+  --accent-foreground: 215 15% 12%;
+  --chart-1: 215 55% 42%;
+}
+
+/* THEME: Bleu Ardoise — dark */
+.dark.theme-bleu {
+  --primary: 215 60% 55%;
+  --primary-foreground: 215 10% 98%;
+  --ring: 215 60% 60%;
+  --sidebar-primary: 215 60% 60%;
+  --sidebar-primary-foreground: 215 5% 10%;
+  --sidebar-ring: 215 60% 60%;
+  --sidebar-accent: 215 20% 18%;
+  --sidebar-accent-foreground: 215 20% 90%;
+  --secondary: 215 15% 18%;
+  --secondary-foreground: 215 15% 95%;
+  --muted: 215 10% 19%;
+  --muted-foreground: 215 8% 72%;
+  --accent: 215 12% 17%;
+  --accent-foreground: 215 12% 95%;
+  --chart-1: 215 60% 65%;
+}
+
+/* THEME: Vert Sauge — light */
+:root.theme-sauge {
+  --primary: 152 40% 38%;
+  --primary-foreground: 152 10% 98%;
+  --ring: 152 40% 48%;
+  --sidebar-primary: 152 40% 48%;
+  --sidebar-primary-foreground: 152 5% 98%;
+  --sidebar-ring: 152 40% 48%;
+  --sidebar-accent: 152 25% 90%;
+  --sidebar-accent-foreground: 152 25% 15%;
+  --secondary: 152 18% 90%;
+  --secondary-foreground: 152 18% 12%;
+  --muted: 152 10% 92%;
+  --muted-foreground: 152 8% 35%;
+  --accent: 152 12% 94%;
+  --accent-foreground: 152 12% 12%;
+  --chart-1: 152 40% 38%;
+}
+
+/* THEME: Vert Sauge — dark */
+.dark.theme-sauge {
+  --primary: 152 45% 50%;
+  --primary-foreground: 152 10% 98%;
+  --ring: 152 45% 55%;
+  --sidebar-primary: 152 45% 55%;
+  --sidebar-primary-foreground: 152 5% 10%;
+  --sidebar-ring: 152 45% 55%;
+  --sidebar-accent: 152 18% 18%;
+  --sidebar-accent-foreground: 152 18% 90%;
+  --secondary: 152 12% 18%;
+  --secondary-foreground: 152 12% 95%;
+  --muted: 152 8% 19%;
+  --muted-foreground: 152 6% 72%;
+  --accent: 152 10% 17%;
+  --accent-foreground: 152 10% 95%;
+  --chart-1: 152 45% 62%;
+}
+
 @layer base {
   * {
     @apply border-border;

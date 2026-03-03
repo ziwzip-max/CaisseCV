@@ -6,8 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
+import { useTheme } from "@/hooks/use-theme";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText } from "lucide-react";
+import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText, Palette } from "lucide-react";
 
 interface Props {
   onClose: () => void;
@@ -39,9 +40,16 @@ function relativeTime(dateStr: string): string {
   return `il y a ${Math.floor(diff / 86400)} j`;
 }
 
+const ACCENTS = [
+  { key: "ambre" as const, label: "Ambre", color: "#d97706" },
+  { key: "bleu" as const, label: "Bleu Ardoise", color: "hsl(215,55%,42%)" },
+  { key: "sauge" as const, label: "Vert Sauge", color: "hsl(152,40%,38%)" },
+];
+
 export function SettingsModal({ onClose }: Props) {
   const { toast } = useToast();
   const { isAdmin } = useAuth();
+  const { accent, setAccent } = useTheme();
   const [adminPw, setAdminPw] = useState("");
   const [employePw, setEmployePw] = useState("");
   const [loading, setLoading] = useState(false);
@@ -115,6 +123,33 @@ export function SettingsModal({ onClose }: Props) {
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-6">
+          <div className="space-y-3">
+            <h3 className="text-sm font-medium border-b pb-2 flex items-center gap-2">
+              <Palette className="w-4 h-4" />
+              Apparence
+            </h3>
+            <div className="flex gap-4">
+              {ACCENTS.map(({ key, label, color }) => (
+                <button
+                  key={key}
+                  onClick={() => setAccent(key)}
+                  className="flex flex-col items-center gap-1.5 group"
+                  title={label}
+                >
+                  <span
+                    className={`w-8 h-8 rounded-full transition-all ring-offset-background ring-offset-2 ${
+                      accent === key ? "ring-2 ring-foreground scale-110" : "ring-1 ring-border group-hover:scale-105"
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                  <span className={`text-xs ${accent === key ? "font-semibold" : "text-muted-foreground"}`}>
+                    {label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           {isAdmin ? (
             <div className="space-y-4">
               <h3 className="text-sm font-medium border-b pb-2">Mots de passe</h3>
