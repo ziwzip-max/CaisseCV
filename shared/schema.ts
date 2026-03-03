@@ -117,3 +117,15 @@ export const stickyNotes = pgTable("sticky_notes", {
 });
 
 export type StickyNote = typeof stickyNotes.$inferSelect;
+
+export const auditLog = pgTable("audit_log", {
+  id: serial("id").primaryKey(),
+  action: text("action").notNull(),
+  performedBy: text("performed_by").notNull(),
+  details: text("details").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const insertAuditLogSchema = createInsertSchema(auditLog).omit({ id: true, createdAt: true });
+export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
+export type AuditLog = typeof auditLog.$inferSelect;

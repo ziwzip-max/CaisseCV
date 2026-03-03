@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,10 +7,36 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Lock, Database, Download, Upload, AlertTriangle } from "lucide-react";
+import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText } from "lucide-react";
 
 interface Props {
   onClose: () => void;
+}
+
+interface AuditEntry {
+  id: number;
+  action: string;
+  performedBy: string;
+  details: string;
+  createdAt: string;
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  delete_transaction: "Suppression transaction",
+  delete_colis: "Suppression colis",
+  delete_facture: "Suppression facture",
+  delete_salaire: "Suppression salaire",
+  caisse_reset: "Remise à zéro caisse",
+  restore_backup: "Restauration sauvegarde",
+  password_change: "Modification mot de passe",
+};
+
+function relativeTime(dateStr: string): string {
+  const diff = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
+  if (diff < 60) return "il y a quelques secondes";
+  if (diff < 3600) return `il y a ${Math.floor(diff / 60)} min`;
+  if (diff < 86400) return `il y a ${Math.floor(diff / 3600)} h`;
+  return `il y a ${Math.floor(diff / 86400)} j`;
 }
 
 export function SettingsModal({ onClose }: Props) {
@@ -19,7 +46,13 @@ export function SettingsModal({ onClose }: Props) {
   const [employePw, setEmployePw] = useState("");
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const { data: auditLog = [] } = useQuery<AuditEntry[]>({
+    queryKey: ["/api/audit-log"],
+    enabled: isAdmin && auditOpen,
+  });
 
   const handleSave = async () => {
     setLoading(true);
@@ -74,7 +107,7 @@ export function SettingsModal({ onClose }: Props) {
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Lock className="w-5 h-5" />
@@ -146,6 +179,41 @@ export function SettingsModal({ onClose }: Props) {
                     La restauration ajoute les données sans supprimer les existantes.
                   </p>
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  className="w-full flex items-center justify-between text-sm font-medium border-b pb-2 hover:text-amber-600 transition-colors"
+                  onClick={() => setAuditOpen((v) => !v)}
+                >
+                  <span className="flex items-center gap-2">
+                    <ScrollText className="w-4 h-4" />
+                    Journal d'activité
+                  </span>
+                  {auditOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
+
+                {auditOpen && (
+                  <div className="space-y-1 max-h-52 overflow-y-auto rounded-md border bg-muted/30 p-2">
+                    {auditLog.length === 0 ? (
+                      <p className="text-xs text-muted-foreground text-center py-4">Aucune activité enregistrée.</p>
+                    ) : (
+                      auditLog.slice(0, 20).map((entry) => (
+                        <div key={entry.id} className="flex items-start justify-between gap-2 py-1.5 border-b last:border-0">
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium truncate">
+                              {ACTION_LABELS[entry.action] ?? entry.action}
+                            </p>
+                            <p className="text-xs text-muted-foreground">par {entry.performedBy}</p>
+                          </div>
+                          <span className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
+                            {relativeTime(entry.createdAt)}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ) : (

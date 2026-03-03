@@ -63,24 +63,42 @@ function broadcast(type: string, payload?: any) {
       client.send(message);
     }
   });
+  if (type.startsWith("transaction:") || type.startsWith("colis:") || type.startsWith("facture:") || type.startsWith("salaire:") || type === "backup:restored") {
+    invalidateStatsCache();
+  }
+}
+
+const statsCache = new Map<string, { data: any; expiresAt: number }>();
+
+function invalidateStatsCache() {
+  statsCache.clear();
 }
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  const sessionSecret = process.env.SESSION_SECRET;
+  if (!sessionSecret) {
+    throw new Error("SESSION_SECRET environment variable is required but not set. Set it in Replit Secrets.");
+  }
+
   const sessionPool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
   app.use(
     session({
-      secret: process.env.SESSION_SECRET || "registre-de-caisse-secret-key",
+      secret: sessionSecret,
       resave: false,
       saveUninitialized: false,
       store: new PgStore({
         pool: sessionPool,
         createTableIfMissing: true,
       }),
-      cookie: { maxAge: 7 * 24 * 60 * 60 * 1000, secure: false },
+      cookie: {
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+      },
     })
   );
 
@@ -105,6 +123,20 @@ export async function registerRoutes(
   app.use("/api/", apiLimiter);
 
   await seedDatabase();
+
+  app.get("/api/health", async (_req, res) => {
+    try {
+      await sessionPool.query("SELECT 1");
+      res.json({ status: "ok", db: true, uptime: process.uptime() });
+    } catch {
+      res.status(503).json({ status: "error", db: false, uptime: process.uptime() });
+    }
+  });
+
+  app.get("/api/audit-log", requireAdmin, async (_req, res) => {
+    const entries = await storage.getAuditLog(100);
+    res.json(entries);
+  });
 
   app.post("/api/auth/login", loginLimiter, async (req, res) => {
     const { username, password } = req.body;
@@ -140,6 +172,8 @@ export async function registerRoutes(
     const result = schema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
     await storage.updatePassword(result.data.username, result.data.password);
+    const admin = await storage.getUser(req.session.userId!);
+    await storage.createAuditEntry("password_change", admin?.username || "admin", JSON.stringify({ targetUser: result.data.username }));
     res.json({ ok: true });
   });
 
@@ -176,6 +210,8 @@ export async function registerRoutes(
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteTransaction(id);
     broadcast("transaction:deleted", { id });
+    const admin = await storage.getUser(req.session.userId!);
+    await storage.createAuditEntry("delete_transaction", admin?.username || "admin", JSON.stringify({ transactionId: id }));
     res.json({ ok: true });
   });
 
@@ -190,6 +226,7 @@ export async function registerRoutes(
     const lastTxId = allTx.length > 0 ? Math.max(...allTx.map(t => t.id)) : 0;
     await storage.createReset({ resetDate: new Date(), resetBy: user?.username || "admin", lastTxId });
     broadcast("caisse:reset");
+    await storage.createAuditEntry("caisse_reset", user?.username || "admin", JSON.stringify({ lastTxId, balance: await storage.getBalance() }));
     res.json({ ok: true });
   });
 
@@ -235,6 +272,8 @@ export async function registerRoutes(
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteColis(id);
     broadcast("colis:deleted", { id });
+    const admin = await storage.getUser(req.session.userId!);
+    await storage.createAuditEntry("delete_colis", admin?.username || "admin", JSON.stringify({ colisId: id }));
     res.json({ ok: true });
   });
 
@@ -262,6 +301,8 @@ export async function registerRoutes(
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteFacture(id);
     broadcast("facture:deleted", { id });
+    const admin = await storage.getUser(req.session.userId!);
+    await storage.createAuditEntry("delete_facture", admin?.username || "admin", JSON.stringify({ factureId: id }));
     res.json({ ok: true });
   });
 
@@ -289,6 +330,8 @@ export async function registerRoutes(
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteSalaire(id);
     broadcast("salaire:deleted", { id });
+    const admin = await storage.getUser(req.session.userId!);
+    await storage.createAuditEntry("delete_salaire", admin?.username || "admin", JSON.stringify({ salaireId: id }));
     res.json({ ok: true });
   });
 
@@ -297,54 +340,65 @@ export async function registerRoutes(
     const year = parseInt(req.params.year);
     const monthStr = String(month + 1).padStart(2, "0");
     const prefix = `${year}-${monthStr}`;
+    const cacheKey = `month:${prefix}`;
 
-    const allTx = await storage.getTransactions();
-    const monthTx = allTx.filter(t => t.date.startsWith(prefix));
+    const cached = statsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.data);
+    }
+
+    const [monthTx, monthColis, monthFactures, monthSalaires] = await Promise.all([
+      storage.getTransactionsByPrefix(prefix),
+      storage.getColisByPrefix(prefix),
+      storage.getFacturesByPrefix(prefix),
+      storage.getSalairesByPrefix(prefix),
+    ]);
+
     const totalServices = monthTx.filter(t => t.type === "Services").reduce((s, t) => s + t.montant, 0);
     const totalVentes = monthTx.filter(t => t.type === "Ventes").reduce((s, t) => s + t.montant, 0);
-
-    const allColis = await storage.getAllColis();
-    const monthColis = allColis.filter(c => c.date.startsWith(prefix));
     const revenusColis = monthColis.filter(c => c.etat === "Livré").reduce((s, c) => s + c.prix, 0);
-
-    const allFactures = await storage.getAllFactures();
-    const monthFactures = allFactures.filter(f => f.dateFact.startsWith(prefix));
     const totalFactures = monthFactures.reduce((s, f) => s + f.montantTtc, 0);
-
-    const allSalaires = await storage.getAllSalaires();
-    const monthSalaires = allSalaires.filter(s => s.date.startsWith(prefix));
     const totalSalaires = monthSalaires.reduce((s, a) => s + a.montant, 0);
-
     const totalRevenus = totalServices + totalVentes + revenusColis;
     const totalDepenses = totalFactures + totalSalaires;
     const soldeNet = totalRevenus - totalDepenses;
 
-    res.json({ totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalDepenses, soldeNet });
+    const data = { totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalDepenses, soldeNet };
+    statsCache.set(cacheKey, { data, expiresAt: Date.now() + 60_000 });
+    res.json(data);
   });
 
   app.get("/api/stats/year/:year", requireAuth, async (req, res) => {
     const year = parseInt(req.params.year);
-    const allTx = await storage.getTransactions();
-    const allColis = await storage.getAllColis();
-    const allFactures = await storage.getAllFactures();
-    const allSalaires = await storage.getAllSalaires();
+    const cacheKey = `year:${year}`;
 
-    const months = Array.from({ length: 12 }, (_, i) => {
-      const monthStr = String(i + 1).padStart(2, "0");
-      const prefix = `${year}-${monthStr}`;
+    const cached = statsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json(cached.data);
+    }
 
-      const monthTx = allTx.filter(t => t.date.startsWith(prefix));
-      const totalServices = monthTx.filter(t => t.type === "Services").reduce((s, t) => s + t.montant, 0);
-      const totalVentes = monthTx.filter(t => t.type === "Ventes").reduce((s, t) => s + t.montant, 0);
-      const revenusColis = allColis.filter(c => c.date.startsWith(prefix) && c.etat === "Livré").reduce((s, c) => s + c.prix, 0);
-      const totalFactures = allFactures.filter(f => f.dateFact.startsWith(prefix)).reduce((s, f) => s + f.montantTtc, 0);
-      const totalSalaires = allSalaires.filter(s => s.date.startsWith(prefix)).reduce((s, a) => s + a.montant, 0);
-      const totalRevenus = totalServices + totalVentes + revenusColis;
-      const totalDepenses = totalFactures + totalSalaires;
+    const months = await Promise.all(
+      Array.from({ length: 12 }, async (_, i) => {
+        const monthStr = String(i + 1).padStart(2, "0");
+        const prefix = `${year}-${monthStr}`;
+        const [monthTx, monthColis, monthFactures, monthSalaires] = await Promise.all([
+          storage.getTransactionsByPrefix(prefix),
+          storage.getColisByPrefix(prefix),
+          storage.getFacturesByPrefix(prefix),
+          storage.getSalairesByPrefix(prefix),
+        ]);
+        const totalServices = monthTx.filter(t => t.type === "Services").reduce((s, t) => s + t.montant, 0);
+        const totalVentes = monthTx.filter(t => t.type === "Ventes").reduce((s, t) => s + t.montant, 0);
+        const revenusColis = monthColis.filter(c => c.etat === "Livré").reduce((s, c) => s + c.prix, 0);
+        const totalFactures = monthFactures.reduce((s, f) => s + f.montantTtc, 0);
+        const totalSalaires = monthSalaires.reduce((s, a) => s + a.montant, 0);
+        const totalRevenus = totalServices + totalVentes + revenusColis;
+        const totalDepenses = totalFactures + totalSalaires;
+        return { month: i, totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalDepenses, soldeNet: totalRevenus - totalDepenses };
+      })
+    );
 
-      return { month: i, totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalDepenses, soldeNet: totalRevenus - totalDepenses };
-    });
-
+    statsCache.set(cacheKey, { data: months, expiresAt: Date.now() + 60_000 });
     res.json(months);
   });
 
@@ -528,6 +582,13 @@ export async function registerRoutes(
       if (parsed.data.salaires.length) toInsert.salaires = parsed.data.salaires;
       await storage.restoreBackup(toInsert);
       broadcast("backup:restored");
+      const admin = await storage.getUser(req.session.userId!);
+      await storage.createAuditEntry("restore_backup", admin?.username || "admin", JSON.stringify({
+        transactions: parsed.data.transactions.length,
+        colis: parsed.data.colis.length,
+        factures: parsed.data.factures.length,
+        salaires: parsed.data.salaires.length,
+      }));
       res.json({ ok: true, message: "Restauration effectuée avec succès" });
     } catch (error: any) {
       res.status(500).json({ message: "Erreur lors de la restauration: " + (error.message || "erreur inconnue") });

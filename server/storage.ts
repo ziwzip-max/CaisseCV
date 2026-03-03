@@ -1,9 +1,9 @@
 import { db } from "./db";
-import { eq, desc, and, gte, sql } from "drizzle-orm";
+import { eq, desc, and, gte, sql, like } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import {
   users, transactions, caisseResets, colis, factures, salaires,
-  salaryConfig, attendance, dailyNotes, stickyNotes,
+  salaryConfig, attendance, dailyNotes, stickyNotes, auditLog,
   type User, type InsertUser,
   type Transaction, type InsertTransaction,
   type CaisseReset, type InsertCaisseReset,
@@ -13,6 +13,7 @@ import {
   type SalaryConfig, type InsertSalaryConfig,
   type Attendance, type InsertAttendance,
   type DailyNote, type InsertDailyNote,
+  type AuditLog,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -72,6 +73,14 @@ export interface IStorage {
 
   getStickyNote(): Promise<string>;
   updateStickyNote(content: string): Promise<void>;
+
+  getTransactionsByPrefix(prefix: string): Promise<Transaction[]>;
+  getColisByPrefix(prefix: string): Promise<Colis[]>;
+  getFacturesByPrefix(prefix: string): Promise<Facture[]>;
+  getSalairesByPrefix(prefix: string): Promise<Salaire[]>;
+
+  createAuditEntry(action: string, performedBy: string, details: string): Promise<void>;
+  getAuditLog(limit?: number): Promise<AuditLog[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -293,6 +302,30 @@ export class DatabaseStorage implements IStorage {
     } else {
       await db.insert(stickyNotes).values({ content });
     }
+  }
+
+  async getTransactionsByPrefix(prefix: string): Promise<Transaction[]> {
+    return db.select().from(transactions).where(like(transactions.date, `${prefix}%`)).orderBy(desc(transactions.date), desc(transactions.id));
+  }
+
+  async getColisByPrefix(prefix: string): Promise<Colis[]> {
+    return db.select().from(colis).where(like(colis.date, `${prefix}%`)).orderBy(desc(colis.date), desc(colis.id));
+  }
+
+  async getFacturesByPrefix(prefix: string): Promise<Facture[]> {
+    return db.select().from(factures).where(like(factures.dateFact, `${prefix}%`)).orderBy(desc(factures.dateFact), desc(factures.id));
+  }
+
+  async getSalairesByPrefix(prefix: string): Promise<Salaire[]> {
+    return db.select().from(salaires).where(like(salaires.date, `${prefix}%`)).orderBy(desc(salaires.date), desc(salaires.id));
+  }
+
+  async createAuditEntry(action: string, performedBy: string, details: string): Promise<void> {
+    await db.insert(auditLog).values({ action, performedBy, details });
+  }
+
+  async getAuditLog(limit = 100): Promise<AuditLog[]> {
+    return db.select().from(auditLog).orderBy(desc(auditLog.createdAt)).limit(limit);
   }
 }
 
