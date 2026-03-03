@@ -12,7 +12,7 @@ export function AppHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-50 bg-amber-500 dark:bg-amber-700 text-white shadow-md">
+      <header className="sticky top-0 z-50 bg-primary text-primary-foreground shadow-md">
         <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Store className="w-5 h-5 flex-shrink-0" />

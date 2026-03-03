@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useContext, createContext, createElement, type ReactNode } from "react";
 
 type Theme = "light" | "dark";
 type Accent = "ambre" | "bleu" | "sauge";
@@ -23,17 +23,22 @@ function getInitialAccent(): Accent {
   return "ambre";
 }
 
-export function useTheme() {
+interface ThemeContextValue {
+  theme: Theme;
+  toggleTheme: () => void;
+  accent: Accent;
+  setAccent: (v: Accent) => void;
+}
+
+export const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(getInitialTheme);
   const [accent, setAccentState] = useState<Accent>(getInitialAccent);
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
+    root.classList.toggle("dark", theme === "dark");
     localStorage.setItem("theme", theme);
   }, [theme]);
 
@@ -53,5 +58,11 @@ export function useTheme() {
     setAccentState(value);
   }, []);
 
-  return { theme, toggleTheme, accent, setAccent };
+  return createElement(ThemeContext.Provider, { value: { theme, toggleTheme, accent, setAccent } }, children);
+}
+
+export function useTheme(): ThemeContextValue {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme must be used inside ThemeProvider");
+  return ctx;
 }
