@@ -18,31 +18,31 @@
   --sidebar: 0 0% 96%;
   --sidebar-foreground: 0 0% 9%;
   --sidebar-border: 0 0% 91%;
-  --sidebar-primary: 43 96% 56%;
-  --sidebar-primary-foreground: 43 5% 98%;
-  --sidebar-accent: 43 8% 88%;
-  --sidebar-accent-foreground: 43 8% 15%;
-  --sidebar-ring: 43 96% 56%;
+  --sidebar-primary: 215 45% 38%;
+  --sidebar-primary-foreground: 0 0% 98%;
+  --sidebar-accent: 0 0% 88%;
+  --sidebar-accent-foreground: 0 0% 15%;
+  --sidebar-ring: 215 45% 42%;
   --popover: 0 0% 94%;
   --popover-foreground: 0 0% 9%;
   --popover-border: 0 0% 89%;
-  --primary: 43 96% 42%;
-  --primary-foreground: 43 10% 98%;
-  --secondary: 43 6% 90%;
-  --secondary-foreground: 43 6% 12%;
-  --muted: 43 4% 92%;
-  --muted-foreground: 43 4% 35%;
-  --accent: 43 8% 94%;
-  --accent-foreground: 43 8% 12%;
+  --primary: 215 45% 32%;
+  --primary-foreground: 0 0% 98%;
+  --secondary: 0 0% 90%;
+  --secondary-foreground: 0 0% 12%;
+  --muted: 0 0% 92%;
+  --muted-foreground: 0 0% 38%;
+  --accent: 0 0% 94%;
+  --accent-foreground: 0 0% 12%;
   --destructive: 0 84% 45%;
   --destructive-foreground: 0 10% 98%;
   --input: 0 0% 75%;
-  --ring: 43 96% 56%;
-  --chart-1: 43 96% 42%;
+  --ring: 215 45% 42%;
+  --chart-1: 215 55% 42%;
   --chart-2: 142 76% 36%;
-  --chart-3: 217 91% 45%;
+  --chart-3: 25 95% 53%;
   --chart-4: 280 65% 45%;
-  --chart-5: 25 95% 53%;
+  --chart-5: 0 84% 50%;
   --font-sans: 'Figtree', sans-serif;
   --font-serif: Georgia, serif;
   --font-mono: Menlo, monospace;
@@ -102,31 +102,31 @@
   --sidebar: 0 0% 11%;
   --sidebar-foreground: 0 0% 98%;
   --sidebar-border: 0 0% 15%;
-  --sidebar-primary: 43 96% 56%;
-  --sidebar-primary-foreground: 43 5% 10%;
-  --sidebar-accent: 43 6% 16%;
-  --sidebar-accent-foreground: 43 6% 95%;
-  --sidebar-ring: 43 96% 56%;
+  --sidebar-primary: 215 55% 58%;
+  --sidebar-primary-foreground: 0 0% 10%;
+  --sidebar-accent: 0 0% 16%;
+  --sidebar-accent-foreground: 0 0% 92%;
+  --sidebar-ring: 215 55% 60%;
   --popover: 0 0% 13%;
   --popover-foreground: 0 0% 98%;
   --popover-border: 0 0% 17%;
-  --primary: 43 96% 48%;
-  --primary-foreground: 43 10% 98%;
-  --secondary: 43 4% 18%;
-  --secondary-foreground: 43 4% 95%;
-  --muted: 43 3% 19%;
-  --muted-foreground: 43 3% 75%;
-  --accent: 43 5% 17%;
-  --accent-foreground: 43 5% 95%;
+  --primary: 215 55% 60%;
+  --primary-foreground: 0 0% 98%;
+  --secondary: 0 0% 18%;
+  --secondary-foreground: 0 0% 92%;
+  --muted: 0 0% 19%;
+  --muted-foreground: 0 0% 72%;
+  --accent: 0 0% 17%;
+  --accent-foreground: 0 0% 92%;
   --destructive: 0 84% 45%;
   --destructive-foreground: 0 10% 98%;
   --input: 0 0% 35%;
-  --ring: 43 96% 56%;
-  --chart-1: 43 96% 65%;
-  --chart-2: 142 76% 65%;
-  --chart-3: 217 91% 70%;
+  --ring: 215 55% 60%;
+  --chart-1: 215 60% 65%;
+  --chart-2: 142 76% 60%;
+  --chart-3: 25 95% 65%;
   --chart-4: 280 65% 70%;
-  --chart-5: 25 95% 70%;
+  --chart-5: 0 84% 65%;
   --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.00);
   --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.00);
   --shadow-sm: 0px 2px 0px 0px hsl(0 0% 0% / 0.00), 0px 1px 2px -1px hsl(0 0% 0% / 0.00);
@@ -165,81 +165,6 @@
   --destructive-border: hsl(from hsl(var(--destructive)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
 }
 
-/* THEME: Bleu Ardoise — light */
-:root.theme-bleu {
-  --primary: 215 55% 42%;
-  --primary-foreground: 215 10% 98%;
-  --ring: 215 55% 52%;
-  --sidebar-primary: 215 55% 52%;
-  --sidebar-primary-foreground: 215 5% 98%;
-  --sidebar-ring: 215 55% 52%;
-  --sidebar-accent: 215 30% 90%;
-  --sidebar-accent-foreground: 215 30% 15%;
-  --secondary: 215 20% 90%;
-  --secondary-foreground: 215 20% 12%;
-  --muted: 215 10% 92%;
-  --muted-foreground: 215 8% 35%;
-  --accent: 215 15% 94%;
-  --accent-foreground: 215 15% 12%;
-  --chart-1: 215 55% 42%;
-}
-
-/* THEME: Bleu Ardoise — dark */
-.dark.theme-bleu {
-  --primary: 215 60% 55%;
-  --primary-foreground: 215 10% 98%;
-  --ring: 215 60% 60%;
-  --sidebar-primary: 215 60% 60%;
-  --sidebar-primary-foreground: 215 5% 10%;
-  --sidebar-ring: 215 60% 60%;
-  --sidebar-accent: 215 20% 18%;
-  --sidebar-accent-foreground: 215 20% 90%;
-  --secondary: 215 15% 18%;
-  --secondary-foreground: 215 15% 95%;
-  --muted: 215 10% 19%;
-  --muted-foreground: 215 8% 72%;
-  --accent: 215 12% 17%;
-  --accent-foreground: 215 12% 95%;
-  --chart-1: 215 60% 65%;
-}
-
-/* THEME: Vert Sauge — light */
-:root.theme-sauge {
-  --primary: 152 40% 38%;
-  --primary-foreground: 152 10% 98%;
-  --ring: 152 40% 48%;
-  --sidebar-primary: 152 40% 48%;
-  --sidebar-primary-foreground: 152 5% 98%;
-  --sidebar-ring: 152 40% 48%;
-  --sidebar-accent: 152 25% 90%;
-  --sidebar-accent-foreground: 152 25% 15%;
-  --secondary: 152 18% 90%;
-  --secondary-foreground: 152 18% 12%;
-  --muted: 152 10% 92%;
-  --muted-foreground: 152 8% 35%;
-  --accent: 152 12% 94%;
-  --accent-foreground: 152 12% 12%;
-  --chart-1: 152 40% 38%;
-}
-
-/* THEME: Vert Sauge — dark */
-.dark.theme-sauge {
-  --primary: 152 45% 50%;
-  --primary-foreground: 152 10% 98%;
-  --ring: 152 45% 55%;
-  --sidebar-primary: 152 45% 55%;
-  --sidebar-primary-foreground: 152 5% 10%;
-  --sidebar-ring: 152 45% 55%;
-  --sidebar-accent: 152 18% 18%;
-  --sidebar-accent-foreground: 152 18% 90%;
-  --secondary: 152 12% 18%;
-  --secondary-foreground: 152 12% 95%;
-  --muted: 152 8% 19%;
-  --muted-foreground: 152 6% 72%;
-  --accent: 152 10% 17%;
-  --accent-foreground: 152 10% 95%;
-  --chart-1: 152 45% 62%;
-}
 
 @layer base {
   * {
@@ -290,11 +215,11 @@ table tbody tr {
 }
 
 table tbody tr:hover {
-  background-color: hsl(43 40% 95%);
+  background-color: hsl(215 20% 96%);
 }
 
 .dark table tbody tr:hover {
-  background-color: hsl(43 10% 15%);
+  background-color: hsl(215 10% 15%);
 }
 
 @keyframes login-gradient {
@@ -330,7 +255,7 @@ table tbody tr:hover {
 }
 
 .login-bg {
-  background: linear-gradient(-45deg, #fffbeb, #fff7ed, #fef3c7, #ffedd5, #fefce8, #fff);
+  background: linear-gradient(-45deg, #f8fafc, #f1f5f9, #e2e8f0, #f8fafc, #eff6ff, #fff);
   background-size: 400% 400%;
   animation: login-gradient 12s ease infinite;
 }

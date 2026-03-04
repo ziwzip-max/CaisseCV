@@ -412,6 +412,18 @@ export async function registerRoutes(
     res.json(config);
   });
 
+  app.get("/api/salary-payments", requireAdmin, async (_req, res) => {
+    const payments = await storage.getSalaryPayments();
+    res.json(payments);
+  });
+
+  app.post("/api/salary-payments", requireAdmin, async (req, res) => {
+    const { employe, mois, vire, dateVirement } = req.body;
+    if (!employe || !mois) return res.status(400).json({ message: "employe et mois sont requis" });
+    const payment = await storage.upsertSalaryPayment({ employe, mois, vire: !!vire, dateVirement: dateVirement || null });
+    res.json(payment);
+  });
+
   app.get("/api/attendance", requireAuth, async (_req, res) => {
     const today = new Date();
     const year = today.getFullYear();

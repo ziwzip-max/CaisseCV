@@ -96,7 +96,7 @@ export function TabAnnual() {
 
       {isLoading ? (
         <div className="flex justify-center py-12">
-          <div className="w-6 h-6 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" data-testid="loading-spinner" />
+          <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" data-testid="loading-spinner" />
         </div>
       ) : (
         <>

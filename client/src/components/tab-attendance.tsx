@@ -161,9 +161,9 @@ export function TabAttendance() {
           <p className="text-xs text-muted-foreground flex items-center gap-1"><Coffee className="w-3 h-3 text-orange-500" /> Congé</p>
           <p className="text-xl font-bold text-orange-700 dark:text-orange-400">{congeDays} j</p>
         </div>
-        <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800" data-testid="card-working-days">
-          <p className="text-xs text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3 text-amber-500" /> Jours ouvrables</p>
-          <p className="text-xl font-bold text-amber-700 dark:text-amber-400">{workingDays} j</p>
+        <div className="p-3 rounded-lg bg-primary/5 border border-primary/20" data-testid="card-working-days">
+          <p className="text-xs text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3 text-primary" /> Jours ouvrables</p>
+          <p className="text-xl font-bold text-primary">{workingDays} j</p>
         </div>
       </div>
 
@@ -210,7 +210,7 @@ export function TabAttendance() {
         <CardContent>
           {isLoading ? (
             <div className="flex justify-center py-8">
-              <div className="w-6 h-6 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
+              <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -238,8 +238,8 @@ export function TabAttendance() {
                       <tr
                         key={day}
                         className={`border-b last:border-b-0 transition-colors ${
-                          isSunday ? "bg-gray-100 dark:bg-gray-800/50 text-muted-foreground" :
-                          isToday ? "bg-amber-50/50 dark:bg-amber-950/10" : ""
+                          isSunday ? "bg-muted/50 text-muted-foreground" :
+                          isToday ? "bg-primary/5" : ""
                         }`}
                         data-testid={`row-day-${day}`}
                       >
@@ -249,7 +249,7 @@ export function TabAttendance() {
                           </span>
                         </td>
                         <td className="px-3 py-2">
-                          <span className={`${isToday ? "font-bold text-amber-600 dark:text-amber-400" : ""}`}>
+                          <span className={`${isToday ? "font-bold text-primary" : ""}`}>
                             {day}
                           </span>
                         </td>

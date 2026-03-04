@@ -267,7 +267,7 @@ export function TabColis() {
                 </SelectContent>
               </Select>
             </div>
-            <Button type="submit" className="bg-amber-500 text-white" disabled={addMutation.isPending} data-testid="button-add-colis">
+            <Button type="submit" className="bg-primary text-primary-foreground" disabled={addMutation.isPending} data-testid="button-add-colis">
               <Plus className="w-4 h-4 mr-1" />
               Ajouter Colis
             </Button>
@@ -309,7 +309,7 @@ export function TabColis() {
         </CardHeader>
         <CardContent>
           {isLoading ? (
-            <div className="flex justify-center py-8"><div className="w-6 h-6 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" /></div>
+            <div className="flex justify-center py-8"><div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" /></div>
           ) : filteredAndSorted.length === 0 ? (
             <div className="text-center py-8">
               <Package className="w-10 h-10 mx-auto text-muted-foreground/30 mb-2" />
@@ -525,7 +525,7 @@ export function TabColis() {
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="secondary" onClick={() => setShowImportModal(false)}>Annuler</Button>
-            <Button className="bg-amber-500 text-white" onClick={() => importMutation.mutate(csvPreview)} disabled={csvPreview.length === 0 || importMutation.isPending}>
+            <Button className="bg-primary text-primary-foreground" onClick={() => importMutation.mutate(csvPreview)} disabled={csvPreview.length === 0 || importMutation.isPending}>
               {importMutation.isPending ? "Importation..." : `Importer ${csvPreview.length} colis`}
             </Button>
           </DialogFooter>
@@ -559,7 +559,7 @@ function EditColisForm({ colis, onSave, loading, onClose }: { colis: Colis; onSa
       </div>
       <DialogFooter className="gap-2 sm:gap-0">
         <Button variant="secondary" onClick={onClose}>Annuler</Button>
-        <Button className="bg-amber-500 text-white" onClick={() => onSave({ id: colis.id, date, designation, prix: parseInt(prix), etat })} disabled={loading}>
+        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: colis.id, date, designation, prix: parseInt(prix), etat })} disabled={loading}>
           {loading ? "Enregistrement..." : "Enregistrer"}
         </Button>
       </DialogFooter>

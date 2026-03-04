@@ -31,7 +31,7 @@ export default function LoginPage() {
     <div className="login-bg min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-md login-form-enter">
         <div className="text-center mb-8 login-form-enter login-form-enter-delay-1">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-500 text-white mb-4 login-icon-float">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-primary text-primary-foreground mb-4 login-icon-float">
             <Store className="w-8 h-8" />
           </div>
           <h1 className="text-3xl font-bold text-foreground tracking-tight">Registre de Caisse</h1>
@@ -101,7 +101,7 @@ export default function LoginPage() {
 
               <Button
                 type="submit"
-                className="w-full bg-amber-500 text-white"
+                className="w-full bg-primary text-primary-foreground"
                 disabled={loading}
                 data-testid="button-login"
               >

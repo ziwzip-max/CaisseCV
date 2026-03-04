@@ -6,9 +6,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
-import { useTheme } from "@/hooks/use-theme";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText, Palette } from "lucide-react";
+import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText } from "lucide-react";
 
 interface Props {
   onClose: () => void;
@@ -40,26 +39,47 @@ function relativeTime(dateStr: string): string {
   return `il y a ${Math.floor(diff / 86400)} j`;
 }
 
-const ACCENTS = [
-  { key: "ambre" as const, label: "Ambre", color: "#d97706" },
-  { key: "bleu" as const, label: "Bleu Ardoise", color: "hsl(215,55%,42%)" },
-  { key: "sauge" as const, label: "Vert Sauge", color: "hsl(152,40%,38%)" },
-];
+function getWeekRange() {
+  const now = new Date();
+  const day = now.getDay();
+  const diffToMon = (day === 0 ? -6 : 1 - day);
+  const mon = new Date(now);
+  mon.setDate(now.getDate() + diffToMon);
+  mon.setHours(0, 0, 0, 0);
+  const sun = new Date(mon);
+  sun.setDate(mon.getDate() + 6);
+  sun.setHours(23, 59, 59, 999);
+  return { start: mon, end: sun };
+}
 
 export function SettingsModal({ onClose }: Props) {
   const { toast } = useToast();
   const { isAdmin } = useAuth();
-  const { accent, setAccent } = useTheme();
   const [adminPw, setAdminPw] = useState("");
   const [employePw, setEmployePw] = useState("");
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [auditFilter, setAuditFilter] = useState<"all" | "week" | "month">("all");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: auditLog = [] } = useQuery<AuditEntry[]>({
     queryKey: ["/api/audit-log"],
     enabled: isAdmin && auditOpen,
+  });
+
+  const filteredAuditLog = auditLog.filter(entry => {
+    if (auditFilter === "all") return true;
+    const entryDate = new Date(entry.createdAt);
+    if (auditFilter === "week") {
+      const { start, end } = getWeekRange();
+      return entryDate >= start && entryDate <= end;
+    }
+    if (auditFilter === "month") {
+      const now = new Date();
+      return entryDate.getFullYear() === now.getFullYear() && entryDate.getMonth() === now.getMonth();
+    }
+    return true;
   });
 
   const handleSave = async () => {
@@ -123,33 +143,6 @@ export function SettingsModal({ onClose }: Props) {
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-6">
-          <div className="space-y-3">
-            <h3 className="text-sm font-medium border-b pb-2 flex items-center gap-2">
-              <Palette className="w-4 h-4" />
-              Apparence
-            </h3>
-            <div className="flex gap-4">
-              {ACCENTS.map(({ key, label, color }) => (
-                <button
-                  key={key}
-                  onClick={() => setAccent(key)}
-                  className="flex flex-col items-center gap-1.5 group"
-                  title={label}
-                >
-                  <span
-                    className={`w-8 h-8 rounded-full transition-all ring-offset-background ring-offset-2 ${
-                      accent === key ? "ring-2 ring-foreground scale-110" : "ring-1 ring-border group-hover:scale-105"
-                    }`}
-                    style={{ backgroundColor: color }}
-                  />
-                  <span className={`text-xs ${accent === key ? "font-semibold" : "text-muted-foreground"}`}>
-                    {label}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
           {isAdmin ? (
             <div className="space-y-4">
               <h3 className="text-sm font-medium border-b pb-2">Mots de passe</h3>
@@ -174,7 +167,7 @@ export function SettingsModal({ onClose }: Props) {
                 />
               </div>
               <div className="flex justify-end gap-2">
-                <Button className="bg-amber-500 text-white" onClick={handleSave} disabled={loading} data-testid="button-save-passwords">
+                <Button className="bg-primary text-primary-foreground" onClick={handleSave} disabled={loading} data-testid="button-save-passwords">
                   {loading ? "Enregistrement..." : "Enregistrer"}
                 </Button>
               </div>
@@ -208,9 +201,9 @@ export function SettingsModal({ onClose }: Props) {
                   className="hidden"
                   onChange={handleRestore}
                 />
-                <div className="flex items-start gap-2 p-2 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 mt-0.5 flex-shrink-0" />
-                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                <div className="flex items-start gap-2 p-2 rounded-md bg-muted border">
+                  <AlertTriangle className="w-3.5 h-3.5 text-muted-foreground mt-0.5 shrink-0" />
+                  <p className="text-xs text-muted-foreground">
                     La restauration ajoute les données sans supprimer les existantes.
                   </p>
                 </div>
@@ -218,7 +211,7 @@ export function SettingsModal({ onClose }: Props) {
 
               <div className="space-y-2">
                 <button
-                  className="w-full flex items-center justify-between text-sm font-medium border-b pb-2 hover:text-amber-600 transition-colors"
+                  className="w-full flex items-center justify-between text-sm font-medium border-b pb-2 hover:text-primary transition-colors"
                   onClick={() => setAuditOpen((v) => !v)}
                 >
                   <span className="flex items-center gap-2">
@@ -229,24 +222,39 @@ export function SettingsModal({ onClose }: Props) {
                 </button>
 
                 {auditOpen && (
-                  <div className="space-y-1 max-h-52 overflow-y-auto rounded-md border bg-muted/30 p-2">
-                    {auditLog.length === 0 ? (
-                      <p className="text-xs text-muted-foreground text-center py-4">Aucune activité enregistrée.</p>
-                    ) : (
-                      auditLog.slice(0, 20).map((entry) => (
-                        <div key={entry.id} className="flex items-start justify-between gap-2 py-1.5 border-b last:border-0">
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium truncate">
-                              {ACTION_LABELS[entry.action] ?? entry.action}
-                            </p>
-                            <p className="text-xs text-muted-foreground">par {entry.performedBy}</p>
+                  <div className="space-y-2">
+                    <div className="flex gap-1">
+                      {(["all", "week", "month"] as const).map((f) => (
+                        <Button
+                          key={f}
+                          size="sm"
+                          variant={auditFilter === f ? "default" : "outline"}
+                          className="h-7 text-xs px-2.5"
+                          onClick={() => setAuditFilter(f)}
+                        >
+                          {f === "all" ? "Tout" : f === "week" ? "Cette semaine" : "Ce mois"}
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="space-y-1 max-h-52 overflow-y-auto rounded-md border bg-muted/30 p-2">
+                      {filteredAuditLog.length === 0 ? (
+                        <p className="text-xs text-muted-foreground text-center py-4">Aucune activité enregistrée.</p>
+                      ) : (
+                        filteredAuditLog.map((entry) => (
+                          <div key={entry.id} className="flex items-start justify-between gap-2 py-1.5 border-b last:border-0">
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium truncate">
+                                {ACTION_LABELS[entry.action] ?? entry.action}
+                              </p>
+                              <p className="text-xs text-muted-foreground">par {entry.performedBy}</p>
+                            </div>
+                            <span className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
+                              {relativeTime(entry.createdAt)}
+                            </span>
                           </div>
-                          <span className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
-                            {relativeTime(entry.createdAt)}
-                          </span>
-                        </div>
-                      ))
-                    )}
+                        ))
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

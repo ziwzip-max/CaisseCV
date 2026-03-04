@@ -17,14 +17,14 @@ A full-stack French web application for managing a stationery and office service
 - `client/src/lib/csv-parser.ts` - Robust CSV parser with quoted field support
 - `client/src/pages/login.tsx` - Animated login page with gradient background
 - `client/src/pages/dashboard.tsx` - Main dashboard with animated tab indicator, badge counts, mobile sidebar
-- `client/src/components/tab-caisse.tsx` - Cash register: sortable columns, pagination, date range filter, CSV import, summary cards, type-to-confirm reset
+- `client/src/components/tab-caisse.tsx` - Cash register: 2-column layout (revenue form + balance/reset | sticky note), type-to-confirm reset
 - `client/src/components/tab-colis.tsx` - Parcel tracking: sortable columns, pagination, search, status/date filters, CSV import
 - `client/src/components/tab-stats.tsx` - Monthly statistics tab
 - `client/src/components/tab-depenses.tsx` - Expenses tab (factures + salaires)
 - `client/src/components/tab-annual.tsx` - Annual summary tab (admin only)
 - `client/src/components/tab-attendance.tsx` - Employee attendance tracking
 - `client/src/components/app-header.tsx` - Header with user info, theme toggle, settings
-- `client/src/components/settings-modal.tsx` - Admin settings: password management, backup/restore
+- `client/src/components/settings-modal.tsx` - Admin settings: password management, backup/restore, audit log with week/month filters
 - `client/src/hooks/use-websocket.ts` - WebSocket hook for real-time cache invalidation
 - `client/src/hooks/use-animated-counter.ts` - Animated number counter hook
 - `client/src/hooks/use-undo-delete.tsx` - Undo delete pattern with toast
@@ -50,7 +50,7 @@ A full-stack French web application for managing a stationery and office service
 - WebSocket path: `/ws`
 
 ## Database Tables
-- users, transactions, caisse_resets, colis, factures, salaires, salary_config, attendance, sticky_notes, session (auto-created)
+- users, transactions, caisse_resets, colis, factures, salaires, salary_config, salary_payments, attendance, sticky_notes, audit_log, session (auto-created)
 
 ## Key Features
 - 6 tabs: Caisse, Suivi des Colis, Stats Mensuelles, Bilan Annuel, Dépenses, Présences
@@ -76,6 +76,14 @@ A full-stack French web application for managing a stationery and office service
 - `GET/PUT /api/sticky-note` - Persistent sticky notes
 
 ## Design
-- Color scheme: amber/saffron yellow primary, white backgrounds, subtle grays
+- Color scheme: slate-blue primary (elegant sober palette), neutral grays, no amber
+- Dark mode support via CSS custom properties (ThemeProvider context)
 - All UI text is in French
 - Monetary values in Tunisian Dinars (DT), whole integers only
+
+## Recent Changes
+- Caisse tab simplified to 2-column layout: revenue form + balance/reset | sticky note (removed KPI cards, stats, transaction history)
+- Salary payment tracker added to Dépenses tab (per-month virement status + date)
+- Audit log in settings now has week/month/all filter buttons
+- Color-accent switcher removed; single elegant slate/neutral theme
+- Theme replaced: amber palette → slate-blue primary throughout all components

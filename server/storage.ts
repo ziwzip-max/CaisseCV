@@ -3,7 +3,7 @@ import { eq, desc, and, gte, sql, like } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import {
   users, transactions, caisseResets, colis, factures, salaires,
-  salaryConfig, attendance, dailyNotes, stickyNotes, auditLog,
+  salaryConfig, salaryPayments, attendance, dailyNotes, stickyNotes, auditLog,
   type User, type InsertUser,
   type Transaction, type InsertTransaction,
   type CaisseReset, type InsertCaisseReset,
@@ -11,6 +11,7 @@ import {
   type Facture, type InsertFacture,
   type Salaire, type InsertSalaire,
   type SalaryConfig, type InsertSalaryConfig,
+  type SalaryPayment, type InsertSalaryPayment,
   type Attendance, type InsertAttendance,
   type DailyNote, type InsertDailyNote,
   type AuditLog,
@@ -61,6 +62,9 @@ export interface IStorage {
 
   getSalaryConfigs(): Promise<SalaryConfig[]>;
   upsertSalaryConfig(config: InsertSalaryConfig): Promise<SalaryConfig>;
+
+  getSalaryPayments(): Promise<SalaryPayment[]>;
+  upsertSalaryPayment(data: InsertSalaryPayment): Promise<SalaryPayment>;
 
   getAttendance(): Promise<Attendance[]>;
   upsertAttendance(a: InsertAttendance): Promise<Attendance>;
@@ -249,6 +253,25 @@ export class DatabaseStorage implements IStorage {
       return updated;
     }
     const [created] = await db.insert(salaryConfig).values(config).returning();
+    return created;
+  }
+
+  async getSalaryPayments(): Promise<SalaryPayment[]> {
+    return db.select().from(salaryPayments).orderBy(desc(salaryPayments.mois));
+  }
+
+  async upsertSalaryPayment(data: InsertSalaryPayment): Promise<SalaryPayment> {
+    const existing = await db.select().from(salaryPayments).where(
+      and(eq(salaryPayments.employe, data.employe), eq(salaryPayments.mois, data.mois))
+    );
+    if (existing.length > 0) {
+      const [updated] = await db.update(salaryPayments)
+        .set({ vire: data.vire, dateVirement: data.dateVirement ?? null })
+        .where(eq(salaryPayments.id, existing[0].id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(salaryPayments).values(data).returning();
     return created;
   }
 

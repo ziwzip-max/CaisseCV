@@ -11,9 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth } from "@/lib/helpers";
 import { exportTableToCSV, printTable } from "@/lib/export";
-import { Plus, Pencil, Trash2, Receipt, Briefcase, Calculator, FileText, FileSpreadsheet } from "lucide-react";
+import { Plus, Pencil, Trash2, Receipt, Briefcase, Calculator, FileText, FileSpreadsheet, CheckCircle2, Clock } from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
-import type { Facture, Salaire, SalaryConfig } from "@shared/schema";
+import type { Facture, Salaire, SalaryConfig, SalaryPayment } from "@shared/schema";
 
 export function TabDepenses() {
   const { isAdmin } = useAuth();
@@ -88,7 +88,7 @@ export function TabDepenses() {
 
       <FacturesSection factures={factures} isAdmin={isAdmin} toast={toast} />
 
-      <SalairesSection salaires={salaires} totalSalaires={totalSalaires} isAdmin={isAdmin} toast={toast} />
+      <SalairesSection salaires={salaires} totalSalaires={totalSalaires} isAdmin={isAdmin} toast={toast} selMonth={selMonth} selYear={selYear} />
 
       <Card className="bg-muted/30">
         <CardHeader className="pb-3">
@@ -173,7 +173,7 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
             <div className="space-y-1"><Label className="text-xs">Montant TTC (DT)</Label><Input type="number" min="1" value={montantTtc} onChange={(e) => setMontantTtc(e.target.value)} required data-testid="input-fact-montant" /></div>
             <div className="space-y-1"><Label className="text-xs">Date Paiement</Label><Input type="date" value={datePaiement} onChange={(e) => setDatePaiement(e.target.value)} data-testid="input-fact-paiement" /></div>
             <div className="space-y-1"><Label className="text-xs">Note</Label><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optionnel" data-testid="input-fact-note" /></div>
-            <Button type="submit" className="bg-amber-500 text-white" disabled={addMutation.isPending} data-testid="button-add-facture">
+            <Button type="submit" className="bg-primary text-primary-foreground" disabled={addMutation.isPending} data-testid="button-add-facture">
               <Plus className="w-4 h-4 mr-1" />
               Ajouter Facture
             </Button>
@@ -257,7 +257,7 @@ function EditFactureForm({ facture, onSave, loading, onClose }: { facture: Factu
       <div className="space-y-1"><Label className="text-xs">Note</Label><Input value={note} onChange={(e) => setNote(e.target.value)} /></div>
       <DialogFooter className="gap-2 sm:gap-0">
         <Button variant="secondary" onClick={onClose}>Annuler</Button>
-        <Button className="bg-amber-500 text-white" onClick={() => onSave({ id: facture.id, ref, dateFact, fournisseur, matricule, montantTtc: parseInt(montantTtc), datePaiement, note: note || null })} disabled={loading}>
+        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: facture.id, ref, dateFact, fournisseur, matricule, montantTtc: parseInt(montantTtc), datePaiement, note: note || null })} disabled={loading}>
           {loading ? "Enregistrement..." : "Enregistrer"}
         </Button>
       </DialogFooter>
@@ -265,17 +265,27 @@ function EditFactureForm({ facture, onSave, loading, onClose }: { facture: Factu
   );
 }
 
-function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires: Salaire[]; totalSalaires: number; isAdmin: boolean; toast: any }) {
+function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, selYear }: {
+  salaires: Salaire[]; totalSalaires: number; isAdmin: boolean; toast: any; selMonth: number; selYear: number;
+}) {
   const [date, setDate] = useState(todayStr());
   const [motif, setMotif] = useState("");
   const [montant, setMontant] = useState("");
   const [editingSalaire, setEditingSalaire] = useState<Salaire | null>(null);
   const [salaryInput, setSalaryInput] = useState("");
 
+  const moisStr = `${selYear}-${String(selMonth + 1).padStart(2, "0")}`;
+
   const { data: salaryConfigs = [] } = useQuery<SalaryConfig[]>({ queryKey: ["/api/salary-config"] });
+  const { data: allPayments = [] } = useQuery<SalaryPayment[]>({ queryKey: ["/api/salary-payments"] });
+
   const currentSalaryConfig = salaryConfigs.find(sc => sc.employe === "abdessalem");
   const currentSalary = currentSalaryConfig?.salaireMensuel || 0;
   const remainingSalary = currentSalary - totalSalaires;
+
+  const currentPayment = allPayments.find(p => p.employe === "abdessalem" && p.mois === moisStr);
+
+  const [vireDateInput, setVireDateInput] = useState("");
 
   const salaryConfigMutation = useMutation({
     mutationFn: async (data: any) => { await apiRequest("POST", "/api/salary-config", data); },
@@ -287,11 +297,30 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires
     onError: (error: Error) => toast({ title: "Erreur de configuration", description: error.message || "Impossible de définir le salaire mensuel. Veuillez réessayer.", variant: "destructive" }),
   });
 
+  const paymentMutation = useMutation({
+    mutationFn: async (data: any) => { await apiRequest("POST", "/api/salary-payments", data); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/salary-payments"] });
+      toast({ title: "✅ Statut de virement mis à jour" });
+    },
+    onError: (error: Error) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
+  });
+
   const handleSetSalary = (e: React.FormEvent) => {
     e.preventDefault();
     const salaryAmount = parseInt(salaryInput);
     if (!salaryAmount || salaryAmount < 1) return;
     salaryConfigMutation.mutate({ employe: "abdessalem", salaireMensuel: salaryAmount });
+  };
+
+  const handleToggleVire = () => {
+    const newVire = !currentPayment?.vire;
+    paymentMutation.mutate({
+      employe: "abdessalem",
+      mois: moisStr,
+      vire: newVire,
+      dateVirement: newVire ? (vireDateInput || todayStr()) : null,
+    });
   };
 
   const addMutation = useMutation({
@@ -329,51 +358,112 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires
 
   return (
     <>
-      <Card className="bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/30">
+      <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
             <Calculator className="w-4 h-4" />
             Configuration Salaire Mensuel
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-3">
-            {isAdmin ? (
-              <form onSubmit={handleSetSalary} className="flex flex-col sm:flex-row gap-3 items-end">
-                <div className="flex-1 space-y-1">
-                  <Label className="text-xs">Salaire mensuel (DT)</Label>
-                  <Input 
-                    type="number" 
-                    min="1" 
-                    value={salaryInput} 
-                    onChange={(e) => setSalaryInput(e.target.value)} 
-                    placeholder="Entrez le salaire mensuel"
-                    data-testid="input-salary-config"
-                  />
+        <CardContent>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="space-y-4">
+              {isAdmin ? (
+                <form onSubmit={handleSetSalary} className="flex flex-col sm:flex-row gap-3 items-end">
+                  <div className="flex-1 space-y-1">
+                    <Label className="text-xs">Salaire mensuel (DT)</Label>
+                    <Input
+                      type="number"
+                      min="1"
+                      value={salaryInput}
+                      onChange={(e) => setSalaryInput(e.target.value)}
+                      placeholder="Entrez le salaire mensuel"
+                      data-testid="input-salary-config"
+                    />
+                  </div>
+                  <Button type="submit" className="bg-primary text-primary-foreground" disabled={salaryConfigMutation.isPending} data-testid="button-set-salary">
+                    Définir
+                  </Button>
+                </form>
+              ) : null}
+              <div className="text-sm space-y-2 p-3 bg-muted/40 rounded-md border">
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground">Salaire mensuel:</span>
+                  <span className="font-medium">{formatMontant(currentSalary)}</span>
                 </div>
-                <Button type="submit" className="bg-amber-500 text-white" disabled={salaryConfigMutation.isPending} data-testid="button-set-salary">
-                  Définir
-                </Button>
-              </form>
-            ) : null}
-            <div className="text-sm space-y-2 p-3 bg-white dark:bg-slate-900 rounded-md border border-amber-200 dark:border-amber-900/30">
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">Salaire mensuel:</span>
-                <span className="font-medium">{formatMontant(currentSalary)}</span>
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground">Acomptes versés:</span>
+                  <span className="font-medium">{formatMontant(totalSalaires)}</span>
+                </div>
+                <div className="flex justify-between items-center pt-2 border-t">
+                  <span className="text-muted-foreground">Reste à percevoir:</span>
+                  <span
+                    className={`font-bold ${remainingSalary > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}
+                    data-testid="text-remaining-salary"
+                  >
+                    {formatMontant(remainingSalary)}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">Acomptes versés:</span>
-                <span className="font-medium">{formatMontant(totalSalaires)}</span>
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-sm font-medium text-muted-foreground border-b pb-2">
+                Virement du Salaire — {getMonthName(selMonth)} {selYear}
               </div>
-              <div className="flex justify-between items-center pt-2 border-t border-amber-200 dark:border-amber-900/30">
-                <span className="text-muted-foreground">Reste à percevoir:</span>
-                <span 
-                  className={`font-bold ${remainingSalary > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}
-                  data-testid="text-remaining-salary"
-                >
-                  {formatMontant(remainingSalary)}
-                </span>
-              </div>
+              {currentPayment?.vire ? (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800">
+                    <CheckCircle2 className="w-4 h-4 text-green-600 dark:text-green-400 shrink-0" />
+                    <div>
+                      <p className="text-sm font-semibold text-green-700 dark:text-green-400">Salaire versé</p>
+                      {currentPayment.dateVirement && (
+                        <p className="text-xs text-green-600 dark:text-green-500">le {formatDateFR(currentPayment.dateVirement)}</p>
+                      )}
+                    </div>
+                  </div>
+                  {isAdmin && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleToggleVire}
+                      disabled={paymentMutation.isPending}
+                      className="w-full"
+                    >
+                      Annuler le virement
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-800">
+                    <Clock className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" />
+                    <p className="text-sm font-semibold text-orange-700 dark:text-orange-400">En attente de virement</p>
+                  </div>
+                  {isAdmin && (
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Date du virement</Label>
+                        <Input
+                          type="date"
+                          value={vireDateInput}
+                          onChange={(e) => setVireDateInput(e.target.value)}
+                          placeholder={todayStr()}
+                        />
+                      </div>
+                      <Button
+                        className="w-full bg-primary text-primary-foreground"
+                        size="sm"
+                        onClick={handleToggleVire}
+                        disabled={paymentMutation.isPending}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                        Marquer comme viré
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </CardContent>
@@ -391,7 +481,7 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast }: { salaires
             <div className="space-y-1"><Label className="text-xs">Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-testid="input-salaire-date" /></div>
             <div className="space-y-1"><Label className="text-xs">Motif</Label><Input value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Ex: Acompte semaine 1" required data-testid="input-salaire-motif" /></div>
             <div className="space-y-1"><Label className="text-xs">Montant (DT)</Label><Input type="number" min="1" value={montant} onChange={(e) => setMontant(e.target.value)} required data-testid="input-salaire-montant" /></div>
-            <Button type="submit" className="bg-amber-500 text-white" disabled={addMutation.isPending} data-testid="button-add-salaire">
+            <Button type="submit" className="bg-primary text-primary-foreground" disabled={addMutation.isPending} data-testid="button-add-salaire">
               <Plus className="w-4 h-4 mr-1" />
               Ajouter Acompte
             </Button>
@@ -462,7 +552,7 @@ function EditSalaireForm({ salaire, onSave, loading, onClose }: { salaire: Salai
       <div className="space-y-1"><Label className="text-xs">Montant (DT)</Label><Input type="number" min="1" value={montant} onChange={(e) => setMontant(e.target.value)} /></div>
       <DialogFooter className="gap-2 sm:gap-0">
         <Button variant="secondary" onClick={onClose}>Annuler</Button>
-        <Button className="bg-amber-500 text-white" onClick={() => onSave({ id: salaire.id, date, motif, montant: parseInt(montant), employe: "abdessalem" })} disabled={loading}>
+        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: salaire.id, date, motif, montant: parseInt(montant), employe: "abdessalem" })} disabled={loading}>
           {loading ? "Enregistrement..." : "Enregistrer"}
         </Button>
       </DialogFooter>

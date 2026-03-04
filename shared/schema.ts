@@ -118,6 +118,18 @@ export const stickyNotes = pgTable("sticky_notes", {
 
 export type StickyNote = typeof stickyNotes.$inferSelect;
 
+export const salaryPayments = pgTable("salary_payments", {
+  id: serial("id").primaryKey(),
+  employe: text("employe").notNull(),
+  mois: text("mois").notNull(),
+  vire: boolean("vire").notNull().default(false),
+  dateVirement: text("date_virement"),
+});
+
+export const insertSalaryPaymentSchema = createInsertSchema(salaryPayments).omit({ id: true });
+export type InsertSalaryPayment = z.infer<typeof insertSalaryPaymentSchema>;
+export type SalaryPayment = typeof salaryPayments.$inferSelect;
+
 export const auditLog = pgTable("audit_log", {
   id: serial("id").primaryKey(),
   action: text("action").notNull(),

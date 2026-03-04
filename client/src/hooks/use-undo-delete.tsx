@@ -38,7 +38,7 @@ export function useUndoDelete({ endpoint, invalidateKeys, entityName }: UndoDele
                 toast({ title: "Erreur lors de la restauration", description: "Impossible de restaurer l'élément. Veuillez réessayer.", variant: "destructive" });
               }
             }}
-            className="mt-1 inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md bg-amber-500 text-white hover:bg-amber-600 transition-colors"
+            className="mt-1 inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
             data-testid={`button-undo-delete-${id}`}
           >
             Annuler la suppression

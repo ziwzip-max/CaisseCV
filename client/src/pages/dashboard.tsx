@@ -73,7 +73,7 @@ export default function Dashboard() {
                     onClick={() => handleTabChange(tab.id)}
                     className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent transition-colors duration-200 min-h-[44px] ${
                       isActive
-                        ? "text-amber-600 dark:text-amber-400"
+                        ? "text-primary"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                     data-testid={`tab-${tab.id}`}
@@ -83,7 +83,7 @@ export default function Dashboard() {
                     {count !== undefined && count > 0 && (
                       <span className={`ml-1 text-[10px] font-bold rounded-full px-1.5 py-0.5 leading-none ${
                         isActive
-                          ? "bg-amber-500 text-white"
+                          ? "bg-primary text-primary-foreground"
                           : "bg-muted text-muted-foreground"
                       }`}>
                         {count}
@@ -94,7 +94,7 @@ export default function Dashboard() {
               })}
             </div>
             <div
-              className="absolute bottom-0 h-0.5 bg-amber-500 transition-all duration-300 ease-out"
+              className="absolute bottom-0 h-0.5 bg-primary transition-all duration-300 ease-out"
               style={{ left: indicator.left, width: indicator.width }}
             />
           </div>
@@ -122,7 +122,7 @@ export default function Dashboard() {
                         onClick={() => handleTabChange(tab.id)}
                         className={`w-full flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors ${
                           isActive
-                            ? "bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-l-2 border-amber-500"
+                            ? "bg-primary/10 text-primary border-l-2 border-primary"
                             : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
                         }`}
                       >
@@ -131,7 +131,7 @@ export default function Dashboard() {
                         {count !== undefined && count > 0 && (
                           <span className={`ml-auto text-[10px] font-bold rounded-full px-1.5 py-0.5 leading-none ${
                             isActive
-                              ? "bg-amber-500 text-white"
+                              ? "bg-primary text-primary-foreground"
                               : "bg-muted text-muted-foreground"
                           }`}>
                             {count}
