@@ -76,14 +76,17 @@ A full-stack French web application for managing a stationery and office service
 - `GET/PUT /api/sticky-note` - Persistent sticky notes
 
 ## Design
-- Color scheme: slate-blue primary (elegant sober palette), neutral grays, no amber
-- Dark mode support via CSS custom properties (ThemeProvider context)
+- Color scheme: ivory/navy/gold — warm ivory background (#FAF8F4), deep navy primary (#1E3A6E), amber-gold accent (#C97D0A), sand borders
+- Header/sidebar: always dark navy (#0F1E3C) regardless of light/dark mode — using `.bg-header` CSS utility
+- Dark mode: night navy background (#0B1629), warm ivory text, gold becomes the primary action color
+- Typography: DM Serif Display for all headings (h1–h6), Inter for body/UI
 - All UI text is in French
 - Monetary values in Tunisian Dinars (DT), whole integers only
 
 ## Recent Changes
-- Caisse tab simplified to 2-column layout: revenue form + balance/reset | sticky note (removed KPI cards, stats, transaction history)
-- Salary payment tracker added to Dépenses tab (per-month virement status + date)
-- Audit log in settings now has week/month/all filter buttons
-- Color-accent switcher removed; single elegant slate/neutral theme
-- Theme replaced: amber palette → slate-blue primary throughout all components
+- Caisse tab simplified to 2-column layout: revenue form + balance/reset | sticky note
+- Salary payment tracker added to Dépenses tab (salary_payments table)
+- Audit log in settings has week/month/all filter buttons
+- Color-accent switcher removed; single refined ivory/navy/gold theme
+- DM Serif Display added for headings; Inter replaces Figtree for body
+- Chart palette: navy → teal → violet → gold → coral (tab-stats.tsx)

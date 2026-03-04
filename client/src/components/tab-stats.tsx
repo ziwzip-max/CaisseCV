@@ -45,11 +45,11 @@ export function TabStats() {
   const monthColis = allColis.filter(c => c.date.startsWith(monthPrefix));
 
   const chartData = [
-    { name: "Services", montant: s.totalServices, fill: "#3b82f6" },
-    { name: "Ventes", montant: s.totalVentes, fill: "#22c55e" },
-    { name: "Colis", montant: s.revenusColis, fill: "#a855f7" },
-    { name: "Factures", montant: s.totalFactures, fill: "#f97316" },
-    { name: "Salaires", montant: s.totalSalaires, fill: "#ec4899" },
+    { name: "Services", montant: s.totalServices, fill: "#1E3A6E" },
+    { name: "Ventes", montant: s.totalVentes, fill: "#2A9D8F" },
+    { name: "Colis", montant: s.revenusColis, fill: "#7C3AED" },
+    { name: "Factures", montant: s.totalFactures, fill: "#C97D0A" },
+    { name: "Salaires", montant: s.totalSalaires, fill: "#E76F51" },
   ];
 
   const goPrev = () => {
@@ -139,7 +139,7 @@ export function TabStats() {
                 <SummaryBox icon={<Package className="w-4 h-4 text-purple-500" />} label="Colis" value={monthColis.length} isCount testId="stat-colis-count" />
                 <SummaryBox icon={<CalendarDays className="w-4 h-4 text-orange-500" />} label="Transactions" value={monthTransactions.length} isCount testId="stat-tx-count" />
                 <SummaryBox icon={<BarChart3 className="w-4 h-4 text-indigo-500" />} label="Factures" value={s.totalFactures} testId="stat-factures-total" />
-                <SummaryBox icon={<Wallet className="w-4 h-4 text-amber-500" />} label="Revenus Colis" value={s.revenusColis} testId="stat-revenus-colis" />
+                <SummaryBox icon={<Wallet className="w-4 h-4" style={{ color: '#C97D0A' }} />} label="Revenus Colis" value={s.revenusColis} testId="stat-revenus-colis" />
               </div>
             </CardContent>
           </Card>
@@ -231,7 +231,7 @@ function StatCard({ label, value, color, highlight, barPercent, barColor }: {
     blue: "bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800",
     green: "bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800",
     purple: "bg-purple-50 dark:bg-purple-950/20 border-purple-200 dark:border-purple-800",
-    amber: "bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800",
+    amber: "bg-yellow-50 dark:bg-yellow-950/20 border-yellow-200 dark:border-yellow-800",
     orange: "bg-orange-50 dark:bg-orange-950/20 border-orange-200 dark:border-orange-800",
     pink: "bg-pink-50 dark:bg-pink-950/20 border-pink-200 dark:border-pink-800",
     red: "bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-800",
@@ -241,14 +241,14 @@ function StatCard({ label, value, color, highlight, barPercent, barColor }: {
     blue: "text-blue-700 dark:text-blue-400",
     green: "text-green-700 dark:text-green-400",
     purple: "text-purple-700 dark:text-purple-400",
-    amber: "text-amber-700 dark:text-amber-400",
+    amber: "text-yellow-700 dark:text-yellow-400",
     orange: "text-orange-700 dark:text-orange-400",
     pink: "text-pink-700 dark:text-pink-400",
     red: "text-red-700 dark:text-red-400",
   };
 
   return (
-    <div className={`p-4 rounded-lg border ${colors[color] || ""} ${highlight ? "ring-1 ring-offset-1 ring-amber-300 dark:ring-amber-700" : ""}`}>
+    <div className={`p-4 rounded-lg border ${colors[color] || ""} ${highlight ? "ring-1 ring-offset-1 ring-yellow-300 dark:ring-yellow-700" : ""}`}>
       <p className="text-xs text-muted-foreground mb-1">{label}</p>
       <p className={`text-xl font-bold ${textColors[color] || ""}`}>{formatMontant(animated)}</p>
       {barPercent !== undefined && barColor && (
