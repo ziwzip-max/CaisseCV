@@ -1,14 +1,11 @@
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/hooks/use-theme";
 import { Button } from "@/components/ui/button";
-import { Store, LogOut, Settings, User, Moon, Sun } from "lucide-react";
-import { useState } from "react";
-import { SettingsModal } from "./settings-modal";
+import { Store, LogOut, User, Moon, Sun } from "lucide-react";
 
 export function AppHeader() {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [showSettings, setShowSettings] = useState(false);
 
   return (
     <>
@@ -38,16 +35,6 @@ export function AppHeader() {
             </Button>
 
             <Button
-              size="icon"
-              variant="ghost"
-              className="text-white"
-              onClick={() => setShowSettings(true)}
-              data-testid="button-settings"
-            >
-              <Settings className="w-4 h-4" />
-            </Button>
-
-            <Button
               size="sm"
               variant="ghost"
               className="text-white"
@@ -61,7 +48,6 @@ export function AppHeader() {
         </div>
       </header>
 
-      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
     </>
   );
 }

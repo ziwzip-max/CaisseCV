@@ -10,8 +10,9 @@ import { TabAnnual } from "@/components/tab-annual";
 import { TabAttendance } from "@/components/tab-attendance";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Wallet, Package, BarChart3, Receipt, CalendarDays, UserCheck, Menu } from "lucide-react";
+import { Wallet, Package, BarChart3, Receipt, CalendarDays, UserCheck, Menu, Settings } from "lucide-react";
 import type { Transaction, Colis } from "@shared/schema";
+import { SettingsModal } from "@/components/settings-modal";
 
 const allTabs = [
   { id: "caisse", label: "Caisse", icon: Wallet, adminOnly: false },
@@ -24,6 +25,7 @@ const allTabs = [
 
 export default function Dashboard() {
   const { isAdmin } = useAuth();
+  const [showSettings, setShowSettings] = useState(false);
   const tabs = useMemo(() => allTabs.filter(t => !t.adminOnly || isAdmin), [isAdmin]);
   const [activeTab, setActiveTab] = useState("caisse");
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -61,37 +63,50 @@ export default function Dashboard() {
       <div className="sticky top-14 z-40 bg-background border-b">
         <div className="max-w-7xl mx-auto">
           <div className="hidden sm:block relative">
-            <div className="flex overflow-x-auto scrollbar-hide">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                const count = badgeCounts[tab.id];
-                return (
-                  <button
-                    key={tab.id}
-                    ref={(el) => { tabRefs.current[tab.id] = el; }}
-                    onClick={() => handleTabChange(tab.id)}
-                    className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent transition-colors duration-200 min-h-[44px] ${
-                      isActive
-                        ? "text-primary"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                    data-testid={`tab-${tab.id}`}
-                  >
-                    <Icon className={`w-4 h-4 transition-transform duration-200 ${isActive ? "scale-110" : ""}`} />
-                    {tab.label}
-                    {count !== undefined && count > 0 && (
-                      <span className={`ml-1 text-[10px] font-bold rounded-full px-1.5 py-0.5 leading-none ${
+            <div className="flex items-center overflow-x-auto scrollbar-hide">
+              <div className="flex flex-1 justify-center">
+                {tabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  const count = badgeCounts[tab.id];
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => { tabRefs.current[tab.id] = el; }}
+                      onClick={() => handleTabChange(tab.id)}
+                      className={`flex items-center gap-2 px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 border-transparent transition-colors duration-200 min-h-[44px] ${
                         isActive
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-muted text-muted-foreground"
-                      }`}>
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                          ? "text-primary"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                      data-testid={`tab-${tab.id}`}
+                    >
+                      <Icon className={`w-4 h-4 transition-transform duration-200 ${isActive ? "scale-110" : ""}`} />
+                      {tab.label}
+                      {count !== undefined && count > 0 && (
+                        <span className={`ml-1 text-[10px] font-bold rounded-full px-1.5 py-0.5 leading-none ${
+                          isActive
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground"
+                        }`}>
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex-shrink-0 px-2">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  onClick={() => setShowSettings(true)}
+                  data-testid="button-settings"
+                >
+                  <Settings className="w-4 h-4" />
+                </Button>
+              </div>
             </div>
             <div
               className="absolute bottom-0 h-0.5 bg-primary transition-all duration-300 ease-out"
@@ -157,6 +172,8 @@ export default function Dashboard() {
           {activeTab === "attendance" && isAdmin && <TabAttendance />}
         </div>
       </main>
+
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
     </div>
   );
 }
