@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getMonthName, getCurrentMonthYear } from "@/lib/helpers";
-import { UserCheck, Calendar, Check, X, Coffee, FileText, FileSpreadsheet, Star } from "lucide-react";
+import { UserCheck, Calendar, Check, X, Coffee, FileText, FileSpreadsheet, Star, Pencil, Save, XCircle, TrendingDown } from "lucide-react";
 import { exportTableToCSV, printTable } from "@/lib/export";
 import type { Attendance } from "@shared/schema";
 
@@ -112,6 +112,8 @@ export function TabAttendance() {
   const { month: curMonth, year: curYear } = getCurrentMonthYear();
   const [selMonth, setSelMonth] = useState(curMonth);
   const [selYear, setSelYear] = useState(curYear);
+  const [editingNote, setEditingNote] = useState<string | null>(null);
+  const [noteValue, setNoteValue] = useState("");
 
   const { data: allAttendance = [], isLoading } = useQuery<Attendance[]>({
     queryKey: ["/api/attendance"],
@@ -128,6 +130,18 @@ export function TabAttendance() {
     onError: (error: Error) => toast({ title: "Erreur de mise à jour", description: error.message || "Impossible de modifier le statut de présence. Veuillez réessayer.", variant: "destructive" }),
   });
 
+  const noteMutation = useMutation({
+    mutationFn: async (data: { date: string; employe: string; status: string; note: string | null }) => {
+      await apiRequest("POST", "/api/attendance", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      setEditingNote(null);
+      toast({ title: "✅ Note enregistrée", description: "La note a été mise à jour." });
+    },
+    onError: (error: Error) => toast({ title: "Erreur", description: error.message || "Impossible d'enregistrer la note.", variant: "destructive" }),
+  });
+
   const handleCycleStatus = (dateStr: string, currentStatus: string, currentNote: string | null) => {
     if (!isAdmin) return;
     const idx = STATUS_OPTIONS.indexOf(currentStatus);
@@ -135,9 +149,34 @@ export function TabAttendance() {
     updateMutation.mutate({ date: dateStr, employe: "abdessalem", status: nextStatus, note: currentNote });
   };
 
+  const handleStartEditNote = (dateStr: string, currentNote: string | null) => {
+    if (!isAdmin) return;
+    setEditingNote(dateStr);
+    setNoteValue(currentNote || "");
+  };
+
+  const handleSaveNote = (dateStr: string, currentStatus: string) => {
+    noteMutation.mutate({
+      date: dateStr,
+      employe: "abdessalem",
+      status: currentStatus,
+      note: noteValue.trim() || null,
+    });
+  };
+
+  const handleCancelNote = () => {
+    setEditingNote(null);
+    setNoteValue("");
+  };
+
   const monthAttendance = allAttendance.filter(a =>
     a.employe === "abdessalem" &&
     a.date.startsWith(`${selYear}-${String(selMonth + 1).padStart(2, "0")}`)
+  );
+
+  const yearAttendance = allAttendance.filter(a =>
+    a.employe === "abdessalem" &&
+    a.date.startsWith(`${selYear}-`)
   );
 
   const daysInMonth = new Date(selYear, selMonth + 1, 0).getDate();
@@ -152,6 +191,10 @@ export function TabAttendance() {
   const congeDays = monthAttendance.filter(a => a.status === "Congé").length;
   const sundaysInMonth = daysArray.filter(day => new Date(selYear, selMonth, day).getDay() === 0).length;
   const workingDays = daysInMonth - sundaysInMonth;
+
+  const yearAbsentDays = yearAttendance.filter(a => a.status === "Absent").length;
+  const yearCongeDays = yearAttendance.filter(a => a.status === "Congé").length;
+  const yearNonWorkedDays = yearAbsentDays + yearCongeDays;
 
   const exportPDF = () => {
     const headers = ["Jour", "Date", "Statut", "Note"];
@@ -237,6 +280,22 @@ export function TabAttendance() {
         </div>
       </div>
 
+      <div className="p-4 rounded-lg bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800" data-testid="card-year-non-worked">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <p className="text-sm font-medium text-purple-800 dark:text-purple-300 flex items-center gap-2">
+            <TrendingDown className="w-4 h-4" />
+            Jours non travaillés — Année {selYear}
+          </p>
+          <div className="flex items-center gap-4 text-xs text-purple-700 dark:text-purple-400">
+            <span>Absent : <strong>{yearAbsentDays}</strong></span>
+            <span>Congé : <strong>{yearCongeDays}</strong></span>
+          </div>
+        </div>
+        <p className="text-3xl font-bold text-purple-700 dark:text-purple-400 mt-1">
+          {yearNonWorkedDays} <span className="text-base font-normal">jour{yearNonWorkedDays !== 1 ? "s" : ""}</span>
+        </p>
+      </div>
+
       <Card>
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -274,7 +333,7 @@ export function TabAttendance() {
           <div className="flex flex-wrap items-center gap-3 mt-2">
             {isAdmin && (
               <p className="text-xs text-muted-foreground">
-                Cliquez sur un statut pour le modifier (Présent → Absent → Congé)
+                Cliquez sur un statut pour le modifier (Présent → Absent → Congé) · <Pencil className="inline w-3 h-3 mb-0.5" /> pour éditer la note
               </p>
             )}
             <div className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
@@ -311,6 +370,8 @@ export function TabAttendance() {
                     const status = record?.status;
                     const holidayName = getHolidayName(dateStr);
                     const isHoliday = holidayName !== null;
+                    const isEditingThisNote = editingNote === dateStr;
+                    const canEditNote = isAdmin && !isSunday && !isFuture && !!status;
 
                     const rowClass = [
                       "border-b last:border-b-0 transition-colors",
@@ -370,8 +431,54 @@ export function TabAttendance() {
                             </button>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-xs text-muted-foreground">
-                          {record?.note || ""}
+                        <td className="px-3 py-2">
+                          {isEditingThisNote ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={noteValue}
+                                onChange={e => setNoteValue(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === "Enter") handleSaveNote(dateStr, status || "Présent");
+                                  if (e.key === "Escape") handleCancelNote();
+                                }}
+                                autoFocus
+                                className="flex-1 min-w-0 text-xs border border-input rounded px-2 py-1 bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                                placeholder="Ajouter une note…"
+                                data-testid={`input-note-${day}`}
+                              />
+                              <button
+                                onClick={() => handleSaveNote(dateStr, status || "Présent")}
+                                disabled={noteMutation.isPending}
+                                className="text-green-600 hover:text-green-700 disabled:opacity-50 flex-shrink-0"
+                                title="Enregistrer"
+                                data-testid={`button-save-note-${day}`}
+                              >
+                                <Save className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={handleCancelNote}
+                                className="text-muted-foreground hover:text-foreground flex-shrink-0"
+                                title="Annuler"
+                                data-testid={`button-cancel-note-${day}`}
+                              >
+                                <XCircle className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              className={`flex items-center gap-1.5 group min-h-[24px] ${canEditNote ? "cursor-pointer" : ""}`}
+                              onClick={() => canEditNote && handleStartEditNote(dateStr, record?.note ?? null)}
+                              data-testid={`cell-note-${day}`}
+                            >
+                              <span className="text-xs text-muted-foreground flex-1">
+                                {record?.note || <span className="opacity-40 italic">{canEditNote ? "Cliquer pour ajouter…" : ""}</span>}
+                              </span>
+                              {canEditNote && (
+                                <Pencil className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-60 transition-opacity flex-shrink-0" />
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
