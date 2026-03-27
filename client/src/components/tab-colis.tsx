@@ -213,15 +213,29 @@ export function TabColis() {
   ).reduce((s, c) => s + c.prix, 0);
   const sommeReport = sommeRecupererCumulee - sommeCeMois;
 
+  const computeMoisLabel = (): string => {
+    if (unpaiedLivres.length === 0) return `${getMonthName(selMonth)} ${selYear}`;
+    const dates = unpaiedLivres.map(c => c.date).sort();
+    const firstDate = dates[0];
+    const lastDate = dates[dates.length - 1];
+    const firstMonth = parseInt(firstDate.slice(5, 7)) - 1;
+    const firstYear = parseInt(firstDate.slice(0, 4));
+    const lastMonth = parseInt(lastDate.slice(5, 7)) - 1;
+    const lastYear = parseInt(lastDate.slice(0, 4));
+    if (firstYear === lastYear && firstMonth === lastMonth) {
+      return `${getMonthName(firstMonth)} ${firstYear}`;
+    }
+    return `${getMonthName(firstMonth)} ${firstYear} – ${getMonthName(lastMonth)} ${lastYear}`;
+  };
+
   const handleEncaisser = () => {
     if (sommeRecupererCumulee <= 0) return;
     const today = todayStr();
-    const moisLabel = `${getMonthName(selMonth)} ${selYear}`;
     encaissementMutation.mutate({
       date: today,
       montant: sommeRecupererCumulee,
       nbColis: unpaiedLivres.length,
-      moisLabel,
+      moisLabel: computeMoisLabel(),
     });
   };
 

@@ -282,11 +282,19 @@ export async function registerRoutes(
     res.json(all);
   });
 
+  const encaissementSchema = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    montant: z.number().int().positive(),
+    nbColis: z.number().int().nonnegative(),
+    moisLabel: z.string().min(1),
+  });
+
   app.post("/api/colis-encaissements", requireAdmin, async (req, res) => {
-    const { date, montant, nbColis, moisLabel } = req.body;
-    if (!date || typeof montant !== "number" || typeof nbColis !== "number" || !moisLabel) {
-      return res.status(400).json({ message: "Données invalides" });
+    const result = encaissementSchema.safeParse(req.body);
+    if (!result.success) {
+      return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
     }
+    const { date, montant, nbColis, moisLabel } = result.data;
     const e = await storage.createColisEncaissement({ date, montant, nbColis, moisLabel });
     const admin = await storage.getUser(req.session.userId!);
     await storage.createAuditEntry("encaissement_colis", admin?.username || "admin", JSON.stringify({ montant, nbColis, moisLabel }));
