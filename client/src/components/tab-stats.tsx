@@ -17,7 +17,7 @@ import {
   User, Pencil, Check, X,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import type { Transaction, Colis, Salaire, JournalDepense } from "@shared/schema";
+import type { Transaction, Colis, Salaire, JournalDepense, SalaryConfig } from "@shared/schema";
 
 interface MonthlyStats {
   totalServices: number;
@@ -51,7 +51,6 @@ export function TabStats() {
   const [selMonth, setSelMonth] = useState(curMonth);
   const [selYear, setSelYear] = useState(curYear);
   const { isAdmin } = useAuth();
-  const { toast } = useToast();
 
   const { data: stats, isLoading } = useQuery<MonthlyStats>({
     queryKey: ["/api/stats", selMonth, selYear],
@@ -251,16 +250,13 @@ export function TabStats() {
             selMonth={selMonth}
             selYear={selYear}
             isAdmin={isAdmin}
-            toast={toast}
           />
 
           <AcomptesSection
             monthSalaires={monthSalaires}
             totalMonthSalaires={totalMonthSalaires}
-            monthPrefix={monthPrefix}
             selMonth={selMonth}
             selYear={selYear}
-            toast={toast}
           />
         </>
       )}
@@ -269,7 +265,7 @@ export function TabStats() {
 }
 
 function DailyTable({
-  monthTransactions, journalDepenses, monthPrefix, selMonth, selYear, isAdmin, toast,
+  monthTransactions, journalDepenses, monthPrefix, selMonth, selYear, isAdmin,
 }: {
   monthTransactions: Transaction[];
   journalDepenses: JournalDepense[];
@@ -277,16 +273,15 @@ function DailyTable({
   selMonth: number;
   selYear: number;
   isAdmin: boolean;
-  toast: any;
 }) {
+  const { toast } = useToast();
   const [editingDate, setEditingDate] = useState<string | null>(null);
   const [editMontant, setEditMontant] = useState("");
   const [editNote, setEditNote] = useState("");
 
   const depenseMutation = useMutation({
-    mutationFn: async (data: { date: string; montant: number; note: string }) => {
-      await apiRequest("POST", "/api/journal-depenses", data);
-    },
+    mutationFn: (data: { date: string; montant: number; note: string }) =>
+      apiRequest("PUT", "/api/journal-depenses", data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/journal-depenses"] });
       setEditingDate(null);
@@ -310,10 +305,6 @@ function DailyTable({
       depenseByDay.set(jd.date, jd);
     }
   }
-
-  const activeDays = days.filter(d => txByDay.has(d) || depenseByDay.has(d));
-
-  if (activeDays.length === 0) return null;
 
   const startEdit = (d: string) => {
     const existing = depenseByDay.get(d);
@@ -346,27 +337,28 @@ function DailyTable({
                 <th className="text-right px-4 py-2 font-medium">Dépense (DT)</th>
                 <th className="text-left px-4 py-2 font-medium">Note</th>
                 <th className="text-right px-4 py-2 font-medium">Net (DT)</th>
-                {isAdmin && <th className="text-center px-4 py-2 font-medium">Action</th>}
+                {isAdmin && <th className="text-center px-4 py-2 font-medium w-16">Action</th>}
               </tr>
             </thead>
             <tbody>
-              {activeDays.map((d) => {
+              {days.map((d) => {
                 const txs = txByDay.get(d) || [];
                 const revenus = txs.reduce((sum, tx) => sum + tx.montant, 0);
                 const dep = depenseByDay.get(d);
                 const depMontant = dep?.montant ?? 0;
                 const net = revenus - depMontant;
                 const isEditing = editingDate === d;
+                const hasActivity = revenus > 0 || depMontant > 0;
 
                 return (
-                  <tr key={d} className="border-b last:border-b-0 hover:bg-muted/30">
-                    <td className="px-4 py-2.5 font-medium">{formatDateFR(d)}</td>
-                    <td className="px-4 py-2.5 text-right text-green-700 dark:text-green-400 font-medium">
+                  <tr key={d} className={`border-b last:border-b-0 ${hasActivity ? "hover:bg-muted/30" : "opacity-50"}`}>
+                    <td className="px-4 py-2 font-medium">{formatDateFR(d)}</td>
+                    <td className="px-4 py-2 text-right text-green-700 dark:text-green-400">
                       {revenus > 0 ? `${revenus} DT` : "—"}
                     </td>
                     {isEditing ? (
                       <>
-                        <td className="px-4 py-1.5">
+                        <td className="px-4 py-1">
                           <Input
                             type="number"
                             min="0"
@@ -376,7 +368,7 @@ function DailyTable({
                             data-testid={`input-depense-montant-${d}`}
                           />
                         </td>
-                        <td className="px-4 py-1.5">
+                        <td className="px-4 py-1">
                           <Input
                             value={editNote}
                             onChange={(e) => setEditNote(e.target.value)}
@@ -385,17 +377,30 @@ function DailyTable({
                             data-testid={`input-depense-note-${d}`}
                           />
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-2 text-right">
                           <span className={`font-medium ${net >= 0 ? "text-foreground" : "text-red-600 dark:text-red-400"}`}>
                             {net} DT
                           </span>
                         </td>
-                        <td className="px-4 py-1.5 text-center">
+                        <td className="px-4 py-1 text-center">
                           <div className="flex items-center justify-center gap-1">
-                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={saveEdit} disabled={depenseMutation.isPending} data-testid={`button-save-depense-${d}`}>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              onClick={saveEdit}
+                              disabled={depenseMutation.isPending}
+                              data-testid={`button-save-depense-${d}`}
+                            >
                               <Check className="w-3.5 h-3.5 text-green-600" />
                             </Button>
-                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setEditingDate(null)} data-testid={`button-cancel-depense-${d}`}>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              onClick={() => setEditingDate(null)}
+                              data-testid={`button-cancel-depense-${d}`}
+                            >
                               <X className="w-3.5 h-3.5 text-muted-foreground" />
                             </Button>
                           </div>
@@ -403,20 +408,26 @@ function DailyTable({
                       </>
                     ) : (
                       <>
-                        <td className="px-4 py-2.5 text-right text-orange-600 dark:text-orange-400">
+                        <td className="px-4 py-2 text-right text-orange-600 dark:text-orange-400">
                           {depMontant > 0 ? `${depMontant} DT` : "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-xs text-muted-foreground italic">
+                        <td className="px-4 py-2 text-xs text-muted-foreground italic">
                           {dep?.note || ""}
                         </td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-2 text-right">
                           <span className={`font-medium ${net >= 0 ? "text-foreground" : "text-red-600 dark:text-red-400"}`}>
-                            {net} DT
+                            {hasActivity ? `${net} DT` : "—"}
                           </span>
                         </td>
                         {isAdmin && (
-                          <td className="px-4 py-2.5 text-center">
-                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => startEdit(d)} data-testid={`button-edit-depense-${d}`}>
+                          <td className="px-4 py-2 text-center">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7"
+                              onClick={() => startEdit(d)}
+                              data-testid={`button-edit-depense-${d}`}
+                            >
                               <Pencil className="w-3.5 h-3.5" />
                             </Button>
                           </td>
@@ -435,20 +446,19 @@ function DailyTable({
 }
 
 function AcomptesSection({
-  monthSalaires, totalMonthSalaires, monthPrefix, selMonth, selYear, toast,
+  monthSalaires, totalMonthSalaires, selMonth, selYear,
 }: {
   monthSalaires: Salaire[];
   totalMonthSalaires: number;
-  monthPrefix: string;
   selMonth: number;
   selYear: number;
-  toast: any;
 }) {
+  const { toast } = useToast();
   const [date, setDate] = useState(todayStr());
   const [motif, setMotif] = useState("");
   const [montant, setMontant] = useState("");
 
-  const { data: salaryConfigs = [] } = useQuery<{ id: number; employe: string; salaireMensuel: number }[]>({
+  const { data: salaryConfigs = [] } = useQuery<SalaryConfig[]>({
     queryKey: ["/api/salary-config"],
   });
 
@@ -456,7 +466,8 @@ function AcomptesSection({
   const remainingSalary = currentSalary - totalMonthSalaires;
 
   const addMutation = useMutation({
-    mutationFn: async (data: any) => { await apiRequest("POST", "/api/salaires", data); },
+    mutationFn: (data: { date: string; motif: string; montant: number; employe: string; saisieParEmploye: boolean }) =>
+      apiRequest("POST", "/api/salaires", data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salaires"] });
       setMotif(""); setMontant("");
@@ -634,4 +645,3 @@ function SummaryBox({
     </div>
   );
 }
-

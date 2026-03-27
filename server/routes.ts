@@ -373,6 +373,15 @@ export async function registerRoutes(
     res.json(result);
   });
 
+  app.put("/api/journal-depenses", requireAdmin, async (req, res) => {
+    const { date, montant, note } = req.body;
+    if (!date || typeof date !== "string") return res.status(400).json({ message: "date invalide" });
+    const m = parseInt(montant);
+    if (isNaN(m) || m < 0) return res.status(400).json({ message: "montant invalide" });
+    const result = await storage.upsertJournalDepense({ date, montant: m, note: note || "" });
+    res.json(result);
+  });
+
   app.get("/api/stats/:month/:year", requireAuth, async (req, res) => {
     const month = parseInt(req.params.month);
     const year = parseInt(req.params.year);
