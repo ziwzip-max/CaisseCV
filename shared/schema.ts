@@ -83,11 +83,23 @@ export const salaires = pgTable("salaires", {
   motif: text("motif").notNull(),
   montant: integer("montant").notNull(),
   employe: text("employe").notNull().default("abdessalem"),
+  saisieParEmploye: boolean("saisie_par_employe").notNull().default(false),
 });
 
 export const insertSalaireSchema = createInsertSchema(salaires).omit({ id: true });
 export type InsertSalaire = z.infer<typeof insertSalaireSchema>;
 export type Salaire = typeof salaires.$inferSelect;
+
+export const journalDepenses = pgTable("journal_depenses", {
+  id: serial("id").primaryKey(),
+  date: text("date").notNull(),
+  montant: integer("montant").notNull(),
+  note: text("note").notNull().default(""),
+});
+
+export const insertJournalDepenseSchema = createInsertSchema(journalDepenses).omit({ id: true });
+export type InsertJournalDepense = z.infer<typeof insertJournalDepenseSchema>;
+export type JournalDepense = typeof journalDepenses.$inferSelect;
 
 export const salaryConfig = pgTable("salary_config", {
   id: serial("id").primaryKey(),

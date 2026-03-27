@@ -1,14 +1,23 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getMonthName, getCurrentMonthYear, formatMontant } from "@/lib/helpers";
 import { exportTableToCSV, printTable } from "@/lib/export";
 import { useAnimatedCounter } from "@/hooks/use-animated-counter";
 import { Button } from "@/components/ui/button";
-import { BarChart3, TrendingUp, TrendingDown, DollarSign, ChevronLeft, ChevronRight, FileText, FileSpreadsheet, Package, CalendarDays, Wallet } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import {
+  BarChart3, TrendingUp, TrendingDown, DollarSign, ChevronLeft, ChevronRight,
+  FileText, FileSpreadsheet, Package, CalendarDays, Wallet, Briefcase, Plus,
+  User, Pencil, Check, X,
+} from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import type { Transaction, Colis } from "@shared/schema";
+import type { Transaction, Colis, Salaire, JournalDepense } from "@shared/schema";
 
 interface MonthlyStats {
   totalServices: number;
@@ -21,10 +30,28 @@ interface MonthlyStats {
   soldeNet: number;
 }
 
+function formatDateFR(dateStr: string) {
+  if (!dateStr) return "";
+  const [y, m, d] = dateStr.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getDaysInMonth(year: number, month: number): string[] {
+  const num = new Date(year, month + 1, 0).getDate();
+  const prefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+  return Array.from({ length: num }, (_, i) => `${prefix}-${String(i + 1).padStart(2, "0")}`);
+}
+
 export function TabStats() {
   const { month: curMonth, year: curYear } = getCurrentMonthYear();
   const [selMonth, setSelMonth] = useState(curMonth);
   const [selYear, setSelYear] = useState(curYear);
+  const { isAdmin } = useAuth();
+  const { toast } = useToast();
 
   const { data: stats, isLoading } = useQuery<MonthlyStats>({
     queryKey: ["/api/stats", selMonth, selYear],
@@ -38,11 +65,21 @@ export function TabStats() {
     queryKey: ["/api/colis"],
   });
 
+  const { data: allSalaires = [] } = useQuery<Salaire[]>({
+    queryKey: ["/api/salaires"],
+  });
+
+  const { data: journalDepenses = [] } = useQuery<JournalDepense[]>({
+    queryKey: ["/api/journal-depenses"],
+  });
+
   const s = stats || { totalServices: 0, totalVentes: 0, revenusColis: 0, totalRevenus: 0, totalFactures: 0, totalSalaires: 0, totalDepenses: 0, soldeNet: 0 };
 
   const monthPrefix = `${selYear}-${String(selMonth + 1).padStart(2, "0")}`;
   const monthTransactions = transactions.filter(tx => tx.date.startsWith(monthPrefix));
   const monthColis = allColis.filter(c => c.date.startsWith(monthPrefix));
+  const monthSalaires = allSalaires.filter(sal => sal.date.startsWith(monthPrefix));
+  const totalMonthSalaires = monthSalaires.reduce((sum, sal) => sum + sal.montant, 0);
 
   const chartData = [
     { name: "Services", montant: s.totalServices, fill: "#1E3A6E" },
@@ -206,9 +243,319 @@ export function TabStats() {
               </div>
             </CardContent>
           </Card>
+
+          <DailyTable
+            monthTransactions={monthTransactions}
+            journalDepenses={journalDepenses}
+            monthPrefix={monthPrefix}
+            selMonth={selMonth}
+            selYear={selYear}
+            isAdmin={isAdmin}
+            toast={toast}
+          />
+
+          <AcomptesSection
+            monthSalaires={monthSalaires}
+            totalMonthSalaires={totalMonthSalaires}
+            monthPrefix={monthPrefix}
+            selMonth={selMonth}
+            selYear={selYear}
+            toast={toast}
+          />
         </>
       )}
     </div>
+  );
+}
+
+function DailyTable({
+  monthTransactions, journalDepenses, monthPrefix, selMonth, selYear, isAdmin, toast,
+}: {
+  monthTransactions: Transaction[];
+  journalDepenses: JournalDepense[];
+  monthPrefix: string;
+  selMonth: number;
+  selYear: number;
+  isAdmin: boolean;
+  toast: any;
+}) {
+  const [editingDate, setEditingDate] = useState<string | null>(null);
+  const [editMontant, setEditMontant] = useState("");
+  const [editNote, setEditNote] = useState("");
+
+  const depenseMutation = useMutation({
+    mutationFn: async (data: { date: string; montant: number; note: string }) => {
+      await apiRequest("POST", "/api/journal-depenses", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/journal-depenses"] });
+      setEditingDate(null);
+      toast({ title: "✅ Dépense enregistrée" });
+    },
+    onError: (error: Error) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
+  });
+
+  const days = getDaysInMonth(selYear, selMonth);
+
+  const txByDay = new Map<string, Transaction[]>();
+  for (const tx of monthTransactions) {
+    const d = tx.date.slice(0, 10);
+    if (!txByDay.has(d)) txByDay.set(d, []);
+    txByDay.get(d)!.push(tx);
+  }
+
+  const depenseByDay = new Map<string, JournalDepense>();
+  for (const jd of journalDepenses) {
+    if (jd.date.startsWith(monthPrefix)) {
+      depenseByDay.set(jd.date, jd);
+    }
+  }
+
+  const activeDays = days.filter(d => txByDay.has(d) || depenseByDay.has(d));
+
+  if (activeDays.length === 0) return null;
+
+  const startEdit = (d: string) => {
+    const existing = depenseByDay.get(d);
+    setEditingDate(d);
+    setEditMontant(existing ? String(existing.montant) : "");
+    setEditNote(existing ? existing.note : "");
+  };
+
+  const saveEdit = () => {
+    if (!editingDate) return;
+    const m = parseInt(editMontant) || 0;
+    depenseMutation.mutate({ date: editingDate, montant: m, note: editNote });
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <CalendarDays className="w-4 h-4" />
+          Détail Journalier — {getMonthName(selMonth)} {selYear}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[580px] text-sm">
+            <thead>
+              <tr className="border-b bg-muted/50">
+                <th className="text-left px-4 py-2 font-medium">Date</th>
+                <th className="text-right px-4 py-2 font-medium">Revenus (DT)</th>
+                <th className="text-right px-4 py-2 font-medium">Dépense (DT)</th>
+                <th className="text-left px-4 py-2 font-medium">Note</th>
+                <th className="text-right px-4 py-2 font-medium">Net (DT)</th>
+                {isAdmin && <th className="text-center px-4 py-2 font-medium">Action</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {activeDays.map((d) => {
+                const txs = txByDay.get(d) || [];
+                const revenus = txs.reduce((sum, tx) => sum + tx.montant, 0);
+                const dep = depenseByDay.get(d);
+                const depMontant = dep?.montant ?? 0;
+                const net = revenus - depMontant;
+                const isEditing = editingDate === d;
+
+                return (
+                  <tr key={d} className="border-b last:border-b-0 hover:bg-muted/30">
+                    <td className="px-4 py-2.5 font-medium">{formatDateFR(d)}</td>
+                    <td className="px-4 py-2.5 text-right text-green-700 dark:text-green-400 font-medium">
+                      {revenus > 0 ? `${revenus} DT` : "—"}
+                    </td>
+                    {isEditing ? (
+                      <>
+                        <td className="px-4 py-1.5">
+                          <Input
+                            type="number"
+                            min="0"
+                            value={editMontant}
+                            onChange={(e) => setEditMontant(e.target.value)}
+                            className="h-7 text-xs w-24 text-right ml-auto"
+                            data-testid={`input-depense-montant-${d}`}
+                          />
+                        </td>
+                        <td className="px-4 py-1.5">
+                          <Input
+                            value={editNote}
+                            onChange={(e) => setEditNote(e.target.value)}
+                            placeholder="Note..."
+                            className="h-7 text-xs"
+                            data-testid={`input-depense-note-${d}`}
+                          />
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <span className={`font-medium ${net >= 0 ? "text-foreground" : "text-red-600 dark:text-red-400"}`}>
+                            {net} DT
+                          </span>
+                        </td>
+                        <td className="px-4 py-1.5 text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={saveEdit} disabled={depenseMutation.isPending} data-testid={`button-save-depense-${d}`}>
+                              <Check className="w-3.5 h-3.5 text-green-600" />
+                            </Button>
+                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setEditingDate(null)} data-testid={`button-cancel-depense-${d}`}>
+                              <X className="w-3.5 h-3.5 text-muted-foreground" />
+                            </Button>
+                          </div>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="px-4 py-2.5 text-right text-orange-600 dark:text-orange-400">
+                          {depMontant > 0 ? `${depMontant} DT` : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs text-muted-foreground italic">
+                          {dep?.note || ""}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <span className={`font-medium ${net >= 0 ? "text-foreground" : "text-red-600 dark:text-red-400"}`}>
+                            {net} DT
+                          </span>
+                        </td>
+                        {isAdmin && (
+                          <td className="px-4 py-2.5 text-center">
+                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => startEdit(d)} data-testid={`button-edit-depense-${d}`}>
+                              <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        )}
+                      </>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function AcomptesSection({
+  monthSalaires, totalMonthSalaires, monthPrefix, selMonth, selYear, toast,
+}: {
+  monthSalaires: Salaire[];
+  totalMonthSalaires: number;
+  monthPrefix: string;
+  selMonth: number;
+  selYear: number;
+  toast: any;
+}) {
+  const [date, setDate] = useState(todayStr());
+  const [motif, setMotif] = useState("");
+  const [montant, setMontant] = useState("");
+
+  const { data: salaryConfigs = [] } = useQuery<{ id: number; employe: string; salaireMensuel: number }[]>({
+    queryKey: ["/api/salary-config"],
+  });
+
+  const currentSalary = salaryConfigs.find(sc => sc.employe === "abdessalem")?.salaireMensuel || 0;
+  const remainingSalary = currentSalary - totalMonthSalaires;
+
+  const addMutation = useMutation({
+    mutationFn: async (data: any) => { await apiRequest("POST", "/api/salaires", data); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/salaires"] });
+      setMotif(""); setMontant("");
+      toast({ title: "✅ Acompte ajouté", description: "Votre acompte a été enregistré avec succès." });
+    },
+    onError: (error: Error) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
+  });
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    const m = parseInt(montant);
+    if (!m || m < 1) return;
+    addMutation.mutate({ date, motif, montant: m, employe: "abdessalem", saisieParEmploye: true });
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <Briefcase className="w-4 h-4" />
+          Suivi des Acomptes — Abdessalem
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="text-sm space-y-2 p-3 bg-muted/40 rounded-md border">
+          <div className="flex justify-between items-center">
+            <span className="text-muted-foreground">Salaire mensuel :</span>
+            <span className="font-medium">{formatMontant(currentSalary)}</span>
+          </div>
+          <div className="flex justify-between items-center">
+            <span className="text-muted-foreground">Acomptes versés ce mois :</span>
+            <span className="font-medium">{formatMontant(totalMonthSalaires)}</span>
+          </div>
+          <div className="flex justify-between items-center pt-2 border-t">
+            <span className="text-muted-foreground">Reste à percevoir :</span>
+            <span className={`font-bold ${remainingSalary >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
+              {formatMontant(remainingSalary)}
+            </span>
+          </div>
+        </div>
+
+        <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div className="space-y-1">
+            <Label className="text-xs">Date</Label>
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-testid="input-emp-acompte-date" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Motif</Label>
+            <Input value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Ex : Acompte semaine 1" required data-testid="input-emp-acompte-motif" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Montant (DT)</Label>
+            <Input type="number" min="1" value={montant} onChange={(e) => setMontant(e.target.value)} required data-testid="input-emp-acompte-montant" />
+          </div>
+          <Button type="submit" className="bg-primary text-primary-foreground" disabled={addMutation.isPending} data-testid="button-emp-add-acompte">
+            <Plus className="w-4 h-4 mr-1" />
+            Ajouter
+          </Button>
+        </form>
+
+        {monthSalaires.length === 0 ? (
+          <p className="text-center text-muted-foreground py-4 text-sm">Aucun acompte pour {getMonthName(selMonth)} {selYear}</p>
+        ) : (
+          <div className="overflow-x-auto -mx-6">
+            <table className="w-full min-w-[450px] text-sm">
+              <thead>
+                <tr className="border-b bg-muted/50">
+                  <th className="text-left px-4 py-2 font-medium">Date</th>
+                  <th className="text-left px-4 py-2 font-medium">Motif</th>
+                  <th className="text-right px-4 py-2 font-medium">Montant (DT)</th>
+                  <th className="text-center px-4 py-2 font-medium w-10"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthSalaires.map((sal) => (
+                  <tr key={sal.id} className="border-b last:border-b-0" data-testid={`row-acompte-${sal.id}`}>
+                    <td className="px-4 py-2.5">{formatDateFR(sal.date)}</td>
+                    <td className="px-4 py-2.5">{sal.motif}</td>
+                    <td className="px-4 py-2.5 text-right font-medium">{sal.montant} DT</td>
+                    <td className="px-4 py-2.5 text-center">
+                      {sal.saisieParEmploye && (
+                        <span title="Saisi par l'employé">
+                          <User className="w-3.5 h-3.5 text-blue-500 inline" />
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="p-3 rounded-lg bg-muted/50 border text-sm">
+          <span className="text-muted-foreground">Total acomptes versés ce mois : </span>
+          <span className="font-bold" data-testid="text-emp-total-acomptes">{formatMontant(totalMonthSalaires)}</span>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -287,3 +634,4 @@ function SummaryBox({
     </div>
   );
 }
+

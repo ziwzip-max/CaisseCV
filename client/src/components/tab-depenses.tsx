@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth } from "@/lib/helpers";
 import { exportTableToCSV, printTable } from "@/lib/export";
-import { Plus, Pencil, Trash2, Receipt, Briefcase, Calculator, FileText, FileSpreadsheet, CheckCircle2, Clock } from "lucide-react";
+import { Plus, Pencil, Trash2, Receipt, Briefcase, Calculator, FileText, FileSpreadsheet, CheckCircle2, Clock, User } from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
 import type { Facture, Salaire, SalaryConfig, SalaryPayment } from "@shared/schema";
 
@@ -504,7 +504,16 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
                   {salaires.map((s) => (
                     <tr key={s.id} className="border-b last:border-b-0">
                       <td className="px-4 py-2.5">{formatDateFR(s.date)}</td>
-                      <td className="px-4 py-2.5">{s.motif}</td>
+                      <td className="px-4 py-2.5">
+                        <span className="flex items-center gap-1.5">
+                          {s.motif}
+                          {s.saisieParEmploye && (
+                            <span title="Saisi par l'employé">
+                              <User className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                            </span>
+                          )}
+                        </span>
+                      </td>
                       <td className="px-4 py-2.5 text-right font-medium">{s.montant} DT</td>
                       {isAdmin && (
                         <td className="px-4 py-2.5 text-center">

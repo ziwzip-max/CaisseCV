@@ -3,7 +3,7 @@ import { eq, desc, and, gte, sql, like } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import {
   users, transactions, caisseResets, colis, colisEncaissements, factures, salaires,
-  salaryConfig, salaryPayments, attendance, dailyNotes, stickyNotes, auditLog,
+  salaryConfig, salaryPayments, attendance, dailyNotes, stickyNotes, auditLog, journalDepenses,
   type User, type InsertUser,
   type Transaction, type InsertTransaction,
   type CaisseReset, type InsertCaisseReset,
@@ -15,6 +15,7 @@ import {
   type SalaryPayment, type InsertSalaryPayment,
   type Attendance, type InsertAttendance,
   type DailyNote, type InsertDailyNote,
+  type JournalDepense, type InsertJournalDepense,
   type AuditLog,
 } from "@shared/schema";
 
@@ -86,6 +87,9 @@ export interface IStorage {
   getColisByPrefix(prefix: string): Promise<Colis[]>;
   getFacturesByPrefix(prefix: string): Promise<Facture[]>;
   getSalairesByPrefix(prefix: string): Promise<Salaire[]>;
+
+  getJournalDepenses(): Promise<JournalDepense[]>;
+  upsertJournalDepense(d: { date: string; montant: number; note: string }): Promise<JournalDepense>;
 
   createAuditEntry(action: string, performedBy: string, details: string): Promise<void>;
   getAuditLog(limit?: number): Promise<AuditLog[]>;
@@ -354,6 +358,23 @@ export class DatabaseStorage implements IStorage {
 
   async getSalairesByPrefix(prefix: string): Promise<Salaire[]> {
     return db.select().from(salaires).where(like(salaires.date, `${prefix}%`)).orderBy(desc(salaires.date), desc(salaires.id));
+  }
+
+  async getJournalDepenses(): Promise<JournalDepense[]> {
+    return db.select().from(journalDepenses).orderBy(desc(journalDepenses.date));
+  }
+
+  async upsertJournalDepense(d: { date: string; montant: number; note: string }): Promise<JournalDepense> {
+    const existing = await db.select().from(journalDepenses).where(eq(journalDepenses.date, d.date));
+    if (existing.length > 0) {
+      const [updated] = await db.update(journalDepenses)
+        .set({ montant: d.montant, note: d.note })
+        .where(eq(journalDepenses.id, existing[0].id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(journalDepenses).values(d).returning();
+    return created;
   }
 
   async createAuditEntry(action: string, performedBy: string, details: string): Promise<void> {
