@@ -316,6 +316,8 @@ export function TabAttendance() {
                       "border-b last:border-b-0 transition-colors",
                       isSunday
                         ? "bg-muted/50 text-muted-foreground"
+                        : isHoliday && isToday
+                        ? "bg-amber-100 dark:bg-amber-900/30 ring-1 ring-inset ring-primary/30"
                         : isHoliday
                         ? "bg-amber-50 dark:bg-amber-950/20"
                         : isToday
