@@ -53,6 +53,11 @@ function validate(schema: z.ZodSchema) {
   };
 }
 
+function getUserAgent(req: Request): string {
+  const ua = req.headers["user-agent"];
+  return Array.isArray(ua) ? ua[0] ?? "" : ua ?? "";
+}
+
 let wss: WebSocketServer;
 
 function broadcast(type: string, payload?: any) {
@@ -173,7 +178,7 @@ export async function registerRoutes(
     if (!result.success) return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
     await storage.updatePassword(result.data.username, result.data.password);
     const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("password_change", admin?.username || "admin", JSON.stringify({ targetUser: result.data.username }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("password_change", admin?.username || "admin", JSON.stringify({ targetUser: result.data.username }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -211,7 +216,7 @@ export async function registerRoutes(
     await storage.deleteTransaction(id);
     broadcast("transaction:deleted", { id });
     const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("delete_transaction", admin?.username || "admin", JSON.stringify({ transactionId: id }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("delete_transaction", admin?.username || "admin", JSON.stringify({ transactionId: id }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -226,7 +231,7 @@ export async function registerRoutes(
     const lastTxId = allTx.length > 0 ? Math.max(...allTx.map(t => t.id)) : 0;
     await storage.createReset({ resetDate: new Date(), resetBy: user?.username || "admin", lastTxId });
     broadcast("caisse:reset");
-    await storage.createAuditEntry("caisse_reset", user?.username || "admin", JSON.stringify({ lastTxId, balance: await storage.getBalance() }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("caisse_reset", user?.username || "admin", JSON.stringify({ lastTxId, balance: await storage.getBalance() }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -273,7 +278,7 @@ export async function registerRoutes(
     await storage.deleteColis(id);
     broadcast("colis:deleted", { id });
     const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("delete_colis", admin?.username || "admin", JSON.stringify({ colisId: id }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("delete_colis", admin?.username || "admin", JSON.stringify({ colisId: id }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -297,7 +302,7 @@ export async function registerRoutes(
     const { date, montant, nbColis, moisLabel } = result.data;
     const e = await storage.createColisEncaissement({ date, montant, nbColis, moisLabel });
     const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("encaissement_colis", admin?.username || "admin", JSON.stringify({ montant, nbColis, moisLabel }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("encaissement_colis", admin?.username || "admin", JSON.stringify({ montant, nbColis, moisLabel }), getUserAgent(req));
     res.json(e);
   });
 
@@ -326,7 +331,7 @@ export async function registerRoutes(
     await storage.deleteFacture(id);
     broadcast("facture:deleted", { id });
     const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("delete_facture", admin?.username || "admin", JSON.stringify({ factureId: id }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("delete_facture", admin?.username || "admin", JSON.stringify({ factureId: id }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -364,7 +369,7 @@ export async function registerRoutes(
     await storage.deleteSalaire(id);
     broadcast("salaire:deleted", { id });
     const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("delete_salaire", admin?.username || "admin", JSON.stringify({ salaireId: id }), req.headers["user-agent"] || "");
+    await storage.createAuditEntry("delete_salaire", admin?.username || "admin", JSON.stringify({ salaireId: id }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -656,7 +661,7 @@ export async function registerRoutes(
         colis: parsed.data.colis.length,
         factures: parsed.data.factures.length,
         salaires: parsed.data.salaires.length,
-      }), req.headers["user-agent"] || "");
+      }), getUserAgent(req));
       res.json({ ok: true, message: "Restauration effectuée avec succès" });
     } catch (error: any) {
       res.status(500).json({ message: "Erreur lors de la restauration: " + (error.message || "erreur inconnue") });
