@@ -15,10 +15,10 @@ import { exportTableToCSV, printTable } from "@/lib/export";
 import {
   Plus, Pencil, Trash2, Package, AlertTriangle, Search, CalendarIcon,
   Tag, Coins, ListChecks, FileText, FileSpreadsheet, ArrowUpDown, ArrowUp,
-  ArrowDown, ChevronLeft, ChevronRight, Upload
+  ArrowDown, ChevronLeft, ChevronRight, Upload, CheckCircle2, History, TrendingUp
 } from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
-import type { Colis } from "@shared/schema";
+import type { Colis, ColisEncaissement } from "@shared/schema";
 
 type SortKey = "date" | "designation" | "prix" | "etat";
 type SortDir = "asc" | "desc";
@@ -51,6 +51,21 @@ export function TabColis() {
 
   const { data: allColis = [], isLoading } = useQuery<Colis[]>({
     queryKey: ["/api/colis"],
+  });
+
+  const { data: allEncaissements = [] } = useQuery<ColisEncaissement[]>({
+    queryKey: ["/api/colis-encaissements"],
+  });
+
+  const encaissementMutation = useMutation({
+    mutationFn: async (data: { date: string; montant: number; nbColis: number; moisLabel: string }) => {
+      await apiRequest("POST", "/api/colis-encaissements", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/colis-encaissements"] });
+      toast({ title: "✅ Encaissement enregistré", description: "Le solde a été remis à zéro." });
+    },
+    onError: (error: any) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
   });
 
   const addMutation = useMutation({
@@ -181,7 +196,34 @@ export function TabColis() {
   const monthColis = allColis.filter(c => dateMatchesMonth(c.date, selMonth, selYear));
   const livres = monthColis.filter(c => c.etat === "Livré");
   const annulesNonRecup = monthColis.filter(c => c.etat === "Annulé" && !c.recupere);
-  const sommeRecuperer = livres.reduce((s, c) => s + c.prix, 0);
+
+  const lastEncaissement = allEncaissements.length > 0
+    ? allEncaissements.reduce((a, b) => a.date >= b.date ? a : b)
+    : null;
+  const lastEncaissementDate = lastEncaissement?.date ?? null;
+
+  const unpaiedLivres = allColis.filter(c =>
+    c.etat === "Livré" &&
+    (lastEncaissementDate === null || c.date > lastEncaissementDate)
+  );
+
+  const sommeRecupererCumulee = unpaiedLivres.reduce((s, c) => s + c.prix, 0);
+  const sommeCeMois = livres.filter(c =>
+    lastEncaissementDate === null || c.date > lastEncaissementDate
+  ).reduce((s, c) => s + c.prix, 0);
+  const sommeReport = sommeRecupererCumulee - sommeCeMois;
+
+  const handleEncaisser = () => {
+    if (sommeRecupererCumulee <= 0) return;
+    const today = todayStr();
+    const moisLabel = `${getMonthName(selMonth)} ${selYear}`;
+    encaissementMutation.mutate({
+      date: today,
+      montant: sommeRecupererCumulee,
+      nbColis: unpaiedLivres.length,
+      moisLabel,
+    });
+  };
 
   const exportPDF = () => {
     const headers = ["Date", "Désignation", "Prix (DT)", "État", "Récupéré"];
@@ -456,14 +498,46 @@ export function TabColis() {
               <p className="text-2xl font-bold text-green-700 dark:text-green-400" data-testid="text-colis-livres">{livres.length} colis</p>
             </div>
             <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800">
-              <p className="text-xs text-muted-foreground">Somme à récupérer</p>
-              <p className="text-2xl font-bold text-amber-700 dark:text-amber-400" data-testid="text-somme-recuperer">{formatMontant(sommeRecuperer)}</p>
+              <p className="text-xs text-muted-foreground">Montant ce mois (non encaissé)</p>
+              <p className="text-2xl font-bold text-amber-700 dark:text-amber-400" data-testid="text-somme-recuperer">{formatMontant(sommeCeMois)}</p>
             </div>
             <div className="p-4 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800">
               <p className="text-xs text-muted-foreground">Colis annulés non récupérés</p>
               <p className="text-2xl font-bold text-red-700 dark:text-red-400" data-testid="text-colis-annules">{annulesNonRecup.length} colis</p>
             </div>
           </div>
+
+          <div className="mt-4 p-4 rounded-lg bg-primary/5 border border-primary/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <TrendingUp className="w-4 h-4 text-primary" />
+                <span className="text-sm font-semibold text-primary">Total à récupérer (cumulé)</span>
+              </div>
+              <p className="text-3xl font-bold text-primary" data-testid="text-somme-cumule">{formatMontant(sommeRecupererCumulee)}</p>
+              {sommeReport > 0 && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  dont <strong>{formatMontant(sommeReport)}</strong> reporté(s) des mois précédents
+                </p>
+              )}
+              {lastEncaissement && (
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Dernier encaissement : {formatDateFR(lastEncaissement.date)} — {formatMontant(lastEncaissement.montant)}
+                </p>
+              )}
+            </div>
+            {isAdmin && (
+              <Button
+                onClick={handleEncaisser}
+                disabled={sommeRecupererCumulee <= 0 || encaissementMutation.isPending}
+                className="bg-primary text-primary-foreground shrink-0"
+                data-testid="button-encaisser"
+              >
+                <CheckCircle2 className="w-4 h-4 mr-2" />
+                {encaissementMutation.isPending ? "Enregistrement…" : "Marquer comme encaissé"}
+              </Button>
+            )}
+          </div>
+
           {annulesNonRecup.length > 0 && (
             <div className="mt-4 p-3 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800">
               <div className="flex items-center gap-2 mb-2 text-red-700 dark:text-red-400 font-medium text-sm">
@@ -475,6 +549,37 @@ export function TabColis() {
                   <li key={c.id}>- {c.designation} ({formatDateFR(c.date)})</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {allEncaissements.length > 0 && (
+            <div className="mt-4">
+              <div className="flex items-center gap-2 mb-2 text-sm font-medium">
+                <History className="w-4 h-4 text-muted-foreground" />
+                Historique des encaissements
+              </div>
+              <div className="overflow-x-auto border rounded-lg">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b bg-muted/50">
+                      <th className="text-left px-3 py-2 font-medium">Date</th>
+                      <th className="text-left px-3 py-2 font-medium">Période</th>
+                      <th className="text-center px-3 py-2 font-medium">Nb colis</th>
+                      <th className="text-right px-3 py-2 font-medium">Montant</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allEncaissements.map(e => (
+                      <tr key={e.id} className="border-b last:border-b-0" data-testid={`row-encaissement-${e.id}`}>
+                        <td className="px-3 py-2">{formatDateFR(e.date)}</td>
+                        <td className="px-3 py-2 text-muted-foreground">{e.moisLabel}</td>
+                        <td className="px-3 py-2 text-center">{e.nbColis}</td>
+                        <td className="px-3 py-2 text-right font-medium text-green-700 dark:text-green-400">{formatMontant(e.montant)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </CardContent>

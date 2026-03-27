@@ -50,6 +50,18 @@ export const insertColisSchema = createInsertSchema(colis).omit({ id: true });
 export type InsertColis = z.infer<typeof insertColisSchema>;
 export type Colis = typeof colis.$inferSelect;
 
+export const colisEncaissements = pgTable("colis_encaissements", {
+  id: serial("id").primaryKey(),
+  date: text("date").notNull(),
+  montant: integer("montant").notNull(),
+  nbColis: integer("nb_colis").notNull(),
+  moisLabel: text("mois_label").notNull(),
+});
+
+export const insertColisEncaissementSchema = createInsertSchema(colisEncaissements).omit({ id: true });
+export type InsertColisEncaissement = z.infer<typeof insertColisEncaissementSchema>;
+export type ColisEncaissement = typeof colisEncaissements.$inferSelect;
+
 export const factures = pgTable("factures", {
   id: serial("id").primaryKey(),
   ref: text("ref").notNull(),

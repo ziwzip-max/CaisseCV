@@ -2,12 +2,13 @@ import { db } from "./db";
 import { eq, desc, and, gte, sql, like } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import {
-  users, transactions, caisseResets, colis, factures, salaires,
+  users, transactions, caisseResets, colis, colisEncaissements, factures, salaires,
   salaryConfig, salaryPayments, attendance, dailyNotes, stickyNotes, auditLog,
   type User, type InsertUser,
   type Transaction, type InsertTransaction,
   type CaisseReset, type InsertCaisseReset,
   type Colis, type InsertColis,
+  type ColisEncaissement, type InsertColisEncaissement,
   type Facture, type InsertFacture,
   type Salaire, type InsertSalaire,
   type SalaryConfig, type InsertSalaryConfig,
@@ -49,6 +50,9 @@ export interface IStorage {
   updateColis(id: number, c: Partial<InsertColis>): Promise<Colis | undefined>;
   updateColisEtat(id: number, etat: string, recupere: boolean): Promise<void>;
   deleteColis(id: number): Promise<void>;
+
+  getColisEncaissements(): Promise<ColisEncaissement[]>;
+  createColisEncaissement(e: InsertColisEncaissement): Promise<ColisEncaissement>;
 
   getAllFactures(): Promise<Facture[]>;
   createFacture(f: InsertFacture): Promise<Facture>;
@@ -204,6 +208,15 @@ export class DatabaseStorage implements IStorage {
 
   async deleteColis(id: number): Promise<void> {
     await db.delete(colis).where(eq(colis.id, id));
+  }
+
+  async getColisEncaissements(): Promise<ColisEncaissement[]> {
+    return db.select().from(colisEncaissements).orderBy(desc(colisEncaissements.date), desc(colisEncaissements.id));
+  }
+
+  async createColisEncaissement(e: InsertColisEncaissement): Promise<ColisEncaissement> {
+    const [created] = await db.insert(colisEncaissements).values(e).returning();
+    return created;
   }
 
   async getAllFactures(): Promise<Facture[]> {

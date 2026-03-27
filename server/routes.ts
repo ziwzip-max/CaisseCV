@@ -277,6 +277,22 @@ export async function registerRoutes(
     res.json({ ok: true });
   });
 
+  app.get("/api/colis-encaissements", requireAuth, async (_req, res) => {
+    const all = await storage.getColisEncaissements();
+    res.json(all);
+  });
+
+  app.post("/api/colis-encaissements", requireAdmin, async (req, res) => {
+    const { date, montant, nbColis, moisLabel } = req.body;
+    if (!date || typeof montant !== "number" || typeof nbColis !== "number" || !moisLabel) {
+      return res.status(400).json({ message: "Données invalides" });
+    }
+    const e = await storage.createColisEncaissement({ date, montant, nbColis, moisLabel });
+    const admin = await storage.getUser(req.session.userId!);
+    await storage.createAuditEntry("encaissement_colis", admin?.username || "admin", JSON.stringify({ montant, nbColis, moisLabel }));
+    res.json(e);
+  });
+
   app.get("/api/factures", requireAuth, async (_req, res) => {
     const all = await storage.getAllFactures();
     res.json(all);
