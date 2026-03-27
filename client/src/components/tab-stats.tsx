@@ -50,7 +50,7 @@ export function TabStats() {
   const { month: curMonth, year: curYear } = getCurrentMonthYear();
   const [selMonth, setSelMonth] = useState(curMonth);
   const [selYear, setSelYear] = useState(curYear);
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
 
   const { data: stats, isLoading } = useQuery<MonthlyStats>({
     queryKey: ["/api/stats", selMonth, selYear],
@@ -77,7 +77,8 @@ export function TabStats() {
   const monthPrefix = `${selYear}-${String(selMonth + 1).padStart(2, "0")}`;
   const monthTransactions = transactions.filter(tx => tx.date.startsWith(monthPrefix));
   const monthColis = allColis.filter(c => c.date.startsWith(monthPrefix));
-  const monthSalaires = allSalaires.filter(sal => sal.date.startsWith(monthPrefix));
+  const employeFilter = isAdmin ? "abdessalem" : (user?.username || "abdessalem");
+  const monthSalaires = allSalaires.filter(sal => sal.date.startsWith(monthPrefix) && sal.employe === employeFilter);
   const totalMonthSalaires = monthSalaires.reduce((sum, sal) => sum + sal.montant, 0);
 
   const chartData = [

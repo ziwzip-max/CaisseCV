@@ -335,8 +335,17 @@ export async function registerRoutes(
     res.json(all);
   });
 
-  app.post("/api/salaires", requireAuth, validate(insertSalaireSchema), async (req, res) => {
-    const s = await storage.createSalaire(req.body);
+  app.post("/api/salaires", requireAuth, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    const isAdmin = user?.role === "administrateur";
+    const body = { ...req.body };
+    if (!isAdmin) {
+      body.employe = user?.username || "abdessalem";
+      body.saisieParEmploye = true;
+    }
+    const parsed = insertSalaireSchema.safeParse(body);
+    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.flatten() });
+    const s = await storage.createSalaire(parsed.data);
     broadcast("salaire:created", s);
     res.json(s);
   });
