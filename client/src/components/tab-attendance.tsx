@@ -7,12 +7,78 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getMonthName, getCurrentMonthYear } from "@/lib/helpers";
-import { UserCheck, Calendar, Check, X, Coffee, FileText, FileSpreadsheet } from "lucide-react";
+import { UserCheck, Calendar, Check, X, Coffee, FileText, FileSpreadsheet, Star } from "lucide-react";
 import { exportTableToCSV, printTable } from "@/lib/export";
 import type { Attendance } from "@shared/schema";
 
 const JOUR_NOMS = ["Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"];
 const STATUS_OPTIONS = ["Présent", "Absent", "Congé"];
+
+const FIXED_HOLIDAYS: Record<string, string> = {
+  "01-01": "Jour de l'An",
+  "03-20": "Fête de l'Indépendance",
+  "04-09": "Journée des Martyrs",
+  "05-01": "Fête du Travail",
+  "07-25": "Fête de la République",
+  "08-13": "Fête de la Femme",
+  "10-15": "Fête de l'Évacuation",
+  "11-07": "Fête Nationale du 7 Novembre",
+};
+
+const ISLAMIC_HOLIDAYS: Record<string, string> = {
+  "2024-04-10": "Aïd el-Fitr (1er jour)",
+  "2024-04-11": "Aïd el-Fitr (2e jour)",
+  "2024-06-16": "Aïd el-Adha (1er jour)",
+  "2024-06-17": "Aïd el-Adha (2e jour)",
+  "2024-07-07": "Ras el-Am el-Hijri",
+  "2024-09-16": "Mouled",
+  "2025-03-30": "Aïd el-Fitr (1er jour)",
+  "2025-03-31": "Aïd el-Fitr (2e jour)",
+  "2025-06-06": "Aïd el-Adha (1er jour)",
+  "2025-06-07": "Aïd el-Adha (2e jour)",
+  "2025-06-27": "Ras el-Am el-Hijri",
+  "2025-09-05": "Mouled",
+  "2026-03-20": "Aïd el-Fitr (1er jour)",
+  "2026-03-21": "Aïd el-Fitr (2e jour)",
+  "2026-05-27": "Aïd el-Adha (1er jour)",
+  "2026-05-28": "Aïd el-Adha (2e jour)",
+  "2026-06-16": "Ras el-Am el-Hijri",
+  "2026-08-25": "Mouled",
+  "2027-03-09": "Aïd el-Fitr (1er jour)",
+  "2027-03-10": "Aïd el-Fitr (2e jour)",
+  "2027-05-16": "Aïd el-Adha (1er jour)",
+  "2027-05-17": "Aïd el-Adha (2e jour)",
+  "2027-06-06": "Ras el-Am el-Hijri",
+  "2027-08-15": "Mouled",
+  "2028-02-27": "Aïd el-Fitr (1er jour)",
+  "2028-02-28": "Aïd el-Fitr (2e jour)",
+  "2028-05-05": "Aïd el-Adha (1er jour)",
+  "2028-05-06": "Aïd el-Adha (2e jour)",
+  "2028-05-25": "Ras el-Am el-Hijri",
+  "2028-08-03": "Mouled",
+  "2029-02-14": "Aïd el-Fitr (1er jour)",
+  "2029-02-15": "Aïd el-Fitr (2e jour)",
+  "2029-04-24": "Aïd el-Adha (1er jour)",
+  "2029-04-25": "Aïd el-Adha (2e jour)",
+  "2029-05-14": "Ras el-Am el-Hijri",
+  "2029-07-24": "Mouled",
+  "2030-02-04": "Aïd el-Fitr (1er jour)",
+  "2030-02-05": "Aïd el-Fitr (2e jour)",
+  "2030-04-13": "Aïd el-Adha (1er jour)",
+  "2030-04-14": "Aïd el-Adha (2e jour)",
+  "2030-05-03": "Ras el-Am el-Hijri",
+  "2030-07-12": "Mouled",
+};
+
+function getHolidayName(dateStr: string): string | null {
+  const islamic = ISLAMIC_HOLIDAYS[dateStr];
+  const mmdd = dateStr.slice(5);
+  const fixed = FIXED_HOLIDAYS[mmdd];
+  if (islamic && fixed) return `${fixed} · ${islamic}`;
+  if (islamic) return islamic;
+  if (fixed) return fixed;
+  return null;
+}
 
 function getStatusIcon(status: string) {
   switch (status) {
@@ -62,11 +128,11 @@ export function TabAttendance() {
     onError: (error: Error) => toast({ title: "Erreur de mise à jour", description: error.message || "Impossible de modifier le statut de présence. Veuillez réessayer.", variant: "destructive" }),
   });
 
-  const handleCycleStatus = (dateStr: string, currentStatus: string) => {
+  const handleCycleStatus = (dateStr: string, currentStatus: string, currentNote: string | null) => {
     if (!isAdmin) return;
     const idx = STATUS_OPTIONS.indexOf(currentStatus);
     const nextStatus = STATUS_OPTIONS[(idx + 1) % STATUS_OPTIONS.length];
-    updateMutation.mutate({ date: dateStr, employe: "abdessalem", status: nextStatus, note: null });
+    updateMutation.mutate({ date: dateStr, employe: "abdessalem", status: nextStatus, note: currentNote });
   };
 
   const monthAttendance = allAttendance.filter(a =>
@@ -94,11 +160,13 @@ export function TabAttendance() {
       const dateStr = `${selYear}-${String(selMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const record = monthAttendance.find(a => a.date === dateStr);
       const isSunday = d.getDay() === 0;
+      const holiday = getHolidayName(dateStr);
+      const noteContent = record?.note || holiday || "";
       return [
         JOUR_NOMS[d.getDay()],
         `${day}/${selMonth + 1}/${selYear}`,
         isSunday ? "Dimanche" : (record?.status || "—"),
-        record?.note || "",
+        noteContent,
       ];
     });
     const summary = [
@@ -115,11 +183,13 @@ export function TabAttendance() {
       const dateStr = `${selYear}-${String(selMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const record = monthAttendance.find(a => a.date === dateStr);
       const isSunday = d.getDay() === 0;
+      const holiday = getHolidayName(dateStr);
+      const noteContent = record?.note || holiday || "";
       return [
         JOUR_NOMS[d.getDay()],
         `${day}/${selMonth + 1}/${selYear}`,
         isSunday ? "Dimanche" : (record?.status || "—"),
-        record?.note || "",
+        noteContent,
       ];
     });
     const summary = [
@@ -192,7 +262,7 @@ export function TabAttendance() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {[2025, 2026, 2027, 2028, 2029, 2030].map(y => (
+                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map(y => (
                     <SelectItem key={y} value={String(y)}>
                       {y}
                     </SelectItem>
@@ -201,11 +271,17 @@ export function TabAttendance() {
               </Select>
             </div>
           </div>
-          {isAdmin && (
-            <p className="text-xs text-muted-foreground mt-1">
-              Cliquez sur un statut pour le modifier (Présent → Absent → Congé)
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-3 mt-2">
+            {isAdmin && (
+              <p className="text-xs text-muted-foreground">
+                Cliquez sur un statut pour le modifier (Présent → Absent → Congé)
+              </p>
+            )}
+            <div className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
+              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+              <span>Jour férié tunisien</span>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
           {isLoading ? (
@@ -218,7 +294,7 @@ export function TabAttendance() {
                 <thead>
                   <tr className="border-b bg-muted/50">
                     <th className="text-left px-3 py-2 font-medium w-12">Jour</th>
-                    <th className="text-left px-3 py-2 font-medium w-16">Date</th>
+                    <th className="text-left px-3 py-2 font-medium w-40">Date</th>
                     <th className="text-center px-3 py-2 font-medium">Statut</th>
                     <th className="text-left px-3 py-2 font-medium">Note</th>
                   </tr>
@@ -233,25 +309,45 @@ export function TabAttendance() {
                     const isToday = dateStr === todayStr;
                     const isFuture = isCurrentMonth && day > today.getDate();
                     const status = record?.status;
+                    const holidayName = getHolidayName(dateStr);
+                    const isHoliday = holidayName !== null;
+
+                    const rowClass = [
+                      "border-b last:border-b-0 transition-colors",
+                      isSunday
+                        ? "bg-muted/50 text-muted-foreground"
+                        : isHoliday
+                        ? "bg-amber-50 dark:bg-amber-950/20"
+                        : isToday
+                        ? "bg-primary/5"
+                        : "",
+                    ].join(" ");
 
                     return (
                       <tr
                         key={day}
-                        className={`border-b last:border-b-0 transition-colors ${
-                          isSunday ? "bg-muted/50 text-muted-foreground" :
-                          isToday ? "bg-primary/5" : ""
-                        }`}
+                        className={rowClass}
                         data-testid={`row-day-${day}`}
                       >
                         <td className="px-3 py-2 font-medium">
-                          <span className={isSunday ? "text-muted-foreground" : ""}>
+                          <span className={isSunday ? "text-muted-foreground" : isHoliday ? "text-amber-700 dark:text-amber-400" : ""}>
                             {JOUR_NOMS[dayOfWeek]}
                           </span>
                         </td>
                         <td className="px-3 py-2">
-                          <span className={`${isToday ? "font-bold text-primary" : ""}`}>
-                            {day}
-                          </span>
+                          <div className="flex flex-col">
+                            <span className={`${isToday ? "font-bold text-primary" : isHoliday && !isSunday ? "font-semibold text-amber-800 dark:text-amber-300" : ""}`}>
+                              {day}
+                              {isHoliday && (
+                                <Star className="inline-block w-3 h-3 ml-1 fill-amber-400 text-amber-400 align-middle" />
+                              )}
+                            </span>
+                            {isHoliday && (
+                              <span className="text-[10px] italic text-amber-700 dark:text-amber-400 leading-tight mt-0.5">
+                                {holidayName}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-2 text-center">
                           {isSunday ? (
@@ -260,7 +356,7 @@ export function TabAttendance() {
                             <span className="text-xs text-muted-foreground">—</span>
                           ) : (
                             <button
-                              onClick={() => isAdmin && handleCycleStatus(dateStr, status)}
+                              onClick={() => isAdmin && handleCycleStatus(dateStr, status, record?.note ?? null)}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-all ${
                                 isAdmin ? "cursor-pointer hover:shadow-sm active:scale-95" : "cursor-default"
                               } ${getStatusBg(status)}`}
