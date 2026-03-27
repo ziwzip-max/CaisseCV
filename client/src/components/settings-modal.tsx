@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText } from "lucide-react";
+import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText, Monitor, Smartphone } from "lucide-react";
 
 interface Props {
   onClose: () => void;
@@ -19,6 +19,15 @@ interface AuditEntry {
   performedBy: string;
   details: string;
   createdAt: string;
+  userAgent?: string | null;
+}
+
+function getDeviceIcon(userAgent: string | null | undefined) {
+  if (!userAgent) return null;
+  const ua = userAgent.toLowerCase();
+  const isMobile = /mobile|android|iphone|ipad/.test(ua);
+  if (isMobile) return <Smartphone className="w-3.5 h-3.5 text-muted-foreground shrink-0" />;
+  return <Monitor className="w-3.5 h-3.5 text-muted-foreground shrink-0" />;
 }
 
 const ACTION_LABELS: Record<string, string> = {
@@ -246,7 +255,10 @@ export function SettingsModal({ onClose }: Props) {
                               <p className="text-xs font-medium truncate">
                                 {ACTION_LABELS[entry.action] ?? entry.action}
                               </p>
-                              <p className="text-xs text-muted-foreground">par {entry.performedBy}</p>
+                              <p className="text-xs text-muted-foreground flex items-center gap-1">
+                                {getDeviceIcon(entry.userAgent)}
+                                <span>par {entry.performedBy}</span>
+                              </p>
                             </div>
                             <span className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
                               {relativeTime(entry.createdAt)}

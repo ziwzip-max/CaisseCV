@@ -91,7 +91,7 @@ export interface IStorage {
   getJournalDepenses(): Promise<JournalDepense[]>;
   upsertJournalDepense(d: { date: string; montant: number; note: string }): Promise<JournalDepense>;
 
-  createAuditEntry(action: string, performedBy: string, details: string): Promise<void>;
+  createAuditEntry(action: string, performedBy: string, details: string, userAgent?: string): Promise<void>;
   getAuditLog(limit?: number): Promise<AuditLog[]>;
 }
 
@@ -377,8 +377,8 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async createAuditEntry(action: string, performedBy: string, details: string): Promise<void> {
-    await db.insert(auditLog).values({ action, performedBy, details });
+  async createAuditEntry(action: string, performedBy: string, details: string, userAgent?: string): Promise<void> {
+    await db.insert(auditLog).values({ action, performedBy, details, userAgent: userAgent || null });
   }
 
   async getAuditLog(limit = 100): Promise<AuditLog[]> {

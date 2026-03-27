@@ -160,6 +160,7 @@ export const auditLog = pgTable("audit_log", {
   performedBy: text("performed_by").notNull(),
   details: text("details").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  userAgent: text("user_agent"),
 });
 
 export const insertAuditLogSchema = createInsertSchema(auditLog).omit({ id: true, createdAt: true });
