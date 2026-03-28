@@ -250,7 +250,6 @@ export function TabStats() {
             monthPrefix={monthPrefix}
             selMonth={selMonth}
             selYear={selYear}
-            isAdmin={isAdmin}
           />
 
           <AcomptesSection
@@ -266,14 +265,13 @@ export function TabStats() {
 }
 
 function DailyTable({
-  monthTransactions, journalDepenses, monthPrefix, selMonth, selYear, isAdmin,
+  monthTransactions, journalDepenses, monthPrefix, selMonth, selYear,
 }: {
   monthTransactions: Transaction[];
   journalDepenses: JournalDepense[];
   monthPrefix: string;
   selMonth: number;
   selYear: number;
-  isAdmin: boolean;
 }) {
   const { toast } = useToast();
   const [editingDate, setEditingDate] = useState<string | null>(null);
@@ -330,32 +328,37 @@ function DailyTable({
       </CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[580px] text-sm">
+          <table className="w-full min-w-[680px] text-sm">
             <thead>
               <tr className="border-b bg-muted/50">
                 <th className="text-left px-4 py-2 font-medium">Date</th>
-                <th className="text-right px-4 py-2 font-medium">Revenus (DT)</th>
+                <th className="text-right px-4 py-2 font-medium">Services (DT)</th>
+                <th className="text-right px-4 py-2 font-medium">Ventes (DT)</th>
                 <th className="text-right px-4 py-2 font-medium">Dépense (DT)</th>
                 <th className="text-left px-4 py-2 font-medium">Note</th>
                 <th className="text-right px-4 py-2 font-medium">Net (DT)</th>
-                {isAdmin && <th className="text-center px-4 py-2 font-medium w-16">Action</th>}
+                <th className="text-center px-4 py-2 font-medium w-16">Action</th>
               </tr>
             </thead>
             <tbody>
               {days.map((d) => {
                 const txs = txByDay.get(d) || [];
-                const revenus = txs.reduce((sum, tx) => sum + tx.montant, 0);
+                const services = txs.filter(tx => tx.type === "Services").reduce((sum, tx) => sum + tx.montant, 0);
+                const ventes = txs.filter(tx => tx.type === "Ventes").reduce((sum, tx) => sum + tx.montant, 0);
                 const dep = depenseByDay.get(d);
                 const depMontant = dep?.montant ?? 0;
-                const net = revenus - depMontant;
+                const net = services + ventes - depMontant;
                 const isEditing = editingDate === d;
-                const hasActivity = revenus > 0 || depMontant > 0;
+                const hasActivity = services > 0 || ventes > 0 || depMontant > 0;
 
                 return (
                   <tr key={d} className={`border-b last:border-b-0 ${hasActivity ? "hover:bg-muted/30" : "opacity-50"}`}>
                     <td className="px-4 py-2 font-medium">{formatDateFR(d)}</td>
+                    <td className="px-4 py-2 text-right text-blue-700 dark:text-blue-400">
+                      {services > 0 ? `${services} DT` : "—"}
+                    </td>
                     <td className="px-4 py-2 text-right text-green-700 dark:text-green-400">
-                      {revenus > 0 ? `${revenus} DT` : "—"}
+                      {ventes > 0 ? `${ventes} DT` : "—"}
                     </td>
                     {isEditing ? (
                       <>
@@ -420,19 +423,17 @@ function DailyTable({
                             {hasActivity ? `${net} DT` : "—"}
                           </span>
                         </td>
-                        {isAdmin && (
-                          <td className="px-4 py-2 text-center">
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7"
-                              onClick={() => startEdit(d)}
-                              data-testid={`button-edit-depense-${d}`}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </Button>
-                          </td>
-                        )}
+                        <td className="px-4 py-2 text-center">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7"
+                            onClick={() => startEdit(d)}
+                            data-testid={`button-edit-depense-${d}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </Button>
+                        </td>
                       </>
                     )}
                   </tr>

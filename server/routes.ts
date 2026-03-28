@@ -378,7 +378,7 @@ export async function registerRoutes(
     res.json(all);
   });
 
-  app.post("/api/journal-depenses", requireAdmin, async (req, res) => {
+  app.post("/api/journal-depenses", requireAuth, async (req, res) => {
     const { date, montant, note } = req.body;
     if (!date || typeof date !== "string") return res.status(400).json({ message: "date invalide" });
     const m = parseInt(montant);
@@ -387,7 +387,7 @@ export async function registerRoutes(
     res.json(result);
   });
 
-  app.put("/api/journal-depenses", requireAdmin, async (req, res) => {
+  app.put("/api/journal-depenses", requireAuth, async (req, res) => {
     const { date, montant, note } = req.body;
     if (!date || typeof date !== "string") return res.status(400).json({ message: "date invalide" });
     const m = parseInt(montant);
