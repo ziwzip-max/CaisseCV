@@ -56,6 +56,7 @@ export const colisEncaissements = pgTable("colis_encaissements", {
   montant: integer("montant").notNull(),
   nbColis: integer("nb_colis").notNull(),
   moisLabel: text("mois_label").notNull(),
+  lastColisId: integer("last_colis_id").notNull().default(0),
 });
 
 export const insertColisEncaissementSchema = createInsertSchema(colisEncaissements).omit({ id: true });

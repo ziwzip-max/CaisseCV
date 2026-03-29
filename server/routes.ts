@@ -292,6 +292,7 @@ export async function registerRoutes(
     montant: z.number().int().positive(),
     nbColis: z.number().int().nonnegative(),
     moisLabel: z.string().min(1),
+    lastColisId: z.number().int().nonnegative().default(0),
   });
 
   app.post("/api/colis-encaissements", requireAdmin, async (req, res) => {
@@ -299,8 +300,8 @@ export async function registerRoutes(
     if (!result.success) {
       return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
     }
-    const { date, montant, nbColis, moisLabel } = result.data;
-    const e = await storage.createColisEncaissement({ date, montant, nbColis, moisLabel });
+    const { date, montant, nbColis, moisLabel, lastColisId } = result.data;
+    const e = await storage.createColisEncaissement({ date, montant, nbColis, moisLabel, lastColisId });
     const admin = await storage.getUser(req.session.userId!);
     await storage.createAuditEntry("encaissement_colis", admin?.username || "admin", JSON.stringify({ montant, nbColis, moisLabel }), getUserAgent(req));
     res.json(e);

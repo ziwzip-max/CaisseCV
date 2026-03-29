@@ -58,7 +58,7 @@ export function TabColis() {
   });
 
   const encaissementMutation = useMutation({
-    mutationFn: async (data: { date: string; montant: number; nbColis: number; moisLabel: string }) => {
+    mutationFn: async (data: { date: string; montant: number; nbColis: number; moisLabel: string; lastColisId: number }) => {
       await apiRequest("POST", "/api/colis-encaissements", data);
     },
     onSuccess: () => {
@@ -198,18 +198,18 @@ export function TabColis() {
   const annulesNonRecup = monthColis.filter(c => c.etat === "Annulé" && !c.recupere);
 
   const lastEncaissement = allEncaissements.length > 0
-    ? allEncaissements.reduce((a, b) => a.date >= b.date ? a : b)
+    ? allEncaissements.reduce((a, b) => a.id >= b.id ? a : b)
     : null;
-  const lastEncaissementDate = lastEncaissement?.date ?? null;
+  const lastEncaisseColisId = lastEncaissement?.lastColisId ?? 0;
 
   const unpaiedLivres = allColis.filter(c =>
     c.etat === "Livré" &&
-    (lastEncaissementDate === null || c.date > lastEncaissementDate)
+    c.id > lastEncaisseColisId
   );
 
   const sommeRecupererCumulee = unpaiedLivres.reduce((s, c) => s + c.prix, 0);
   const sommeCeMois = livres.filter(c =>
-    lastEncaissementDate === null || c.date > lastEncaissementDate
+    c.id > lastEncaisseColisId
   ).reduce((s, c) => s + c.prix, 0);
   const sommeReport = sommeRecupererCumulee - sommeCeMois;
 
@@ -231,11 +231,13 @@ export function TabColis() {
   const handleEncaisser = () => {
     if (sommeRecupererCumulee <= 0) return;
     const today = todayStr();
+    const maxId = unpaiedLivres.length > 0 ? Math.max(...unpaiedLivres.map(c => c.id)) : 0;
     encaissementMutation.mutate({
       date: today,
       montant: sommeRecupererCumulee,
       nbColis: unpaiedLivres.length,
       moisLabel: computeMoisLabel(),
+      lastColisId: maxId,
     });
   };
 
