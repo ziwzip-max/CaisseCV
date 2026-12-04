@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { EmployeeProvider } from "@/lib/employee";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { useWebSocket } from "@/hooks/use-websocket";
 import LoginPage from "@/pages/login";
@@ -33,7 +34,9 @@ function App() {
       <TooltipProvider>
         <ThemeProvider>
           <AuthProvider>
-            <AppContent />
+            <EmployeeProvider>
+              <AppContent />
+            </EmployeeProvider>
           </AuthProvider>
           <Toaster />
         </ThemeProvider>

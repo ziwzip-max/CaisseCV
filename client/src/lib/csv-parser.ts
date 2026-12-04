@@ -1,4 +1,4 @@
-export function parseCSVLine(line: string): string[] {
+export function parseCSVLine(line: string, sep = ","): string[] {
   const result: string[] = [];
   let current = "";
   let inQuotes = false;
@@ -19,7 +19,7 @@ export function parseCSVLine(line: string): string[] {
     } else {
       if (ch === '"') {
         inQuotes = true;
-      } else if (ch === ",") {
+      } else if (ch === sep) {
         result.push(current.trim());
         current = "";
       } else {
@@ -31,7 +31,9 @@ export function parseCSVLine(line: string): string[] {
   return result;
 }
 
+// Excel en français enregistre les CSV avec ";" : on détecte le séparateur sur l'en-tête.
 export function parseCSV(text: string): string[][] {
-  const lines = text.split("\n").filter(l => l.trim());
-  return lines.map(parseCSVLine);
+  const lines = text.replace(/^\uFEFF/, "").split("\n").filter(l => l.trim());
+  const sep = (lines[0]?.split(";").length ?? 0) > (lines[0]?.split(",").length ?? 0) ? ";" : ",";
+  return lines.map(l => parseCSVLine(l, sep));
 }

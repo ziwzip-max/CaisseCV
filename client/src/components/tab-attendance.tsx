@@ -6,80 +6,17 @@ import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { getMonthName, getCurrentMonthYear } from "@/lib/helpers";
+import { getMonthName, getCurrentMonthYear, yearOptions } from "@/lib/helpers";
 import { UserCheck, Calendar, Check, X, Coffee, FileText, FileSpreadsheet, Star, Pencil, Save, XCircle, TrendingDown } from "lucide-react";
 import { exportTableToCSV, printTable } from "@/lib/export";
 import type { Attendance } from "@shared/schema";
+import { getHolidayName } from "@shared/tunisian-holidays";
+import { useEmployee } from "@/lib/employee";
 
 const JOUR_NOMS = ["Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"];
 const STATUS_OPTIONS = ["Présent", "Absent", "Congé"];
 
-const FIXED_HOLIDAYS: Record<string, string> = {
-  "01-01": "Jour de l'An",
-  "03-20": "Fête de l'Indépendance",
-  "04-09": "Journée des Martyrs",
-  "05-01": "Fête du Travail",
-  "07-25": "Fête de la République",
-  "08-13": "Fête de la Femme",
-  "10-15": "Fête de l'Évacuation",
-  "11-07": "Fête Nationale du 7 Novembre",
-};
-
-const ISLAMIC_HOLIDAYS: Record<string, string> = {
-  "2024-04-10": "Aïd el-Fitr (1er jour)",
-  "2024-04-11": "Aïd el-Fitr (2e jour)",
-  "2024-06-16": "Aïd el-Adha (1er jour)",
-  "2024-06-17": "Aïd el-Adha (2e jour)",
-  "2024-07-07": "Ras el-Am el-Hijri",
-  "2024-09-16": "Mouled",
-  "2025-03-30": "Aïd el-Fitr (1er jour)",
-  "2025-03-31": "Aïd el-Fitr (2e jour)",
-  "2025-06-06": "Aïd el-Adha (1er jour)",
-  "2025-06-07": "Aïd el-Adha (2e jour)",
-  "2025-06-27": "Ras el-Am el-Hijri",
-  "2025-09-05": "Mouled",
-  "2026-03-20": "Aïd el-Fitr (1er jour)",
-  "2026-03-21": "Aïd el-Fitr (2e jour)",
-  "2026-05-27": "Aïd el-Adha (1er jour)",
-  "2026-05-28": "Aïd el-Adha (2e jour)",
-  "2026-06-16": "Ras el-Am el-Hijri",
-  "2026-08-25": "Mouled",
-  "2027-03-09": "Aïd el-Fitr (1er jour)",
-  "2027-03-10": "Aïd el-Fitr (2e jour)",
-  "2027-05-16": "Aïd el-Adha (1er jour)",
-  "2027-05-17": "Aïd el-Adha (2e jour)",
-  "2027-06-06": "Ras el-Am el-Hijri",
-  "2027-08-15": "Mouled",
-  "2028-02-27": "Aïd el-Fitr (1er jour)",
-  "2028-02-28": "Aïd el-Fitr (2e jour)",
-  "2028-05-05": "Aïd el-Adha (1er jour)",
-  "2028-05-06": "Aïd el-Adha (2e jour)",
-  "2028-05-25": "Ras el-Am el-Hijri",
-  "2028-08-03": "Mouled",
-  "2029-02-14": "Aïd el-Fitr (1er jour)",
-  "2029-02-15": "Aïd el-Fitr (2e jour)",
-  "2029-04-24": "Aïd el-Adha (1er jour)",
-  "2029-04-25": "Aïd el-Adha (2e jour)",
-  "2029-05-14": "Ras el-Am el-Hijri",
-  "2029-07-24": "Mouled",
-  "2030-02-04": "Aïd el-Fitr (1er jour)",
-  "2030-02-05": "Aïd el-Fitr (2e jour)",
-  "2030-04-13": "Aïd el-Adha (1er jour)",
-  "2030-04-14": "Aïd el-Adha (2e jour)",
-  "2030-05-03": "Ras el-Am el-Hijri",
-  "2030-07-12": "Mouled",
-};
-
-function getHolidayName(dateStr: string): string | null {
-  const islamic = ISLAMIC_HOLIDAYS[dateStr];
-  const mmdd = dateStr.slice(5);
-  const fixed = FIXED_HOLIDAYS[mmdd];
-  if (islamic && fixed) return `${fixed} · ${islamic}`;
-  if (islamic) return islamic;
-  if (fixed) return fixed;
-  return null;
-}
-
+// Même liste que CaisseKS (shared/tunisian-holidays.ts, copie identique dans les deux projets)
 function getStatusIcon(status: string) {
   switch (status) {
     case "Présent":
@@ -114,6 +51,7 @@ export function TabAttendance() {
   const [selYear, setSelYear] = useState(curYear);
   const [editingNote, setEditingNote] = useState<string | null>(null);
   const [noteValue, setNoteValue] = useState("");
+  const { employe } = useEmployee();
 
   const { data: allAttendance = [], isLoading } = useQuery<Attendance[]>({
     queryKey: ["/api/attendance"],
@@ -125,7 +63,7 @@ export function TabAttendance() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
-      toast({ title: "✅ Présence mise à jour", description: `Statut changé en « ${variables.status} ».` });
+      toast({ title: "Présence mise à jour", description: `Statut changé en « ${variables.status} ».` });
     },
     onError: (error: Error) => toast({ title: "Erreur de mise à jour", description: error.message || "Impossible de modifier le statut de présence. Veuillez réessayer.", variant: "destructive" }),
   });
@@ -137,7 +75,7 @@ export function TabAttendance() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       setEditingNote(null);
-      toast({ title: "✅ Note enregistrée", description: "La note a été mise à jour." });
+      toast({ title: "Note enregistrée", description: "La note a été mise à jour." });
     },
     onError: (error: Error) => toast({ title: "Erreur", description: error.message || "Impossible d'enregistrer la note.", variant: "destructive" }),
   });
@@ -146,7 +84,7 @@ export function TabAttendance() {
     if (!isAdmin) return;
     const idx = STATUS_OPTIONS.indexOf(currentStatus);
     const nextStatus = STATUS_OPTIONS[(idx + 1) % STATUS_OPTIONS.length];
-    updateMutation.mutate({ date: dateStr, employe: "abdessalem", status: nextStatus, note: currentNote });
+    updateMutation.mutate({ date: dateStr, employe, status: nextStatus, note: currentNote });
   };
 
   const handleStartEditNote = (dateStr: string, currentNote: string | null) => {
@@ -158,7 +96,7 @@ export function TabAttendance() {
   const handleSaveNote = (dateStr: string, currentStatus: string) => {
     noteMutation.mutate({
       date: dateStr,
-      employe: "abdessalem",
+      employe,
       status: currentStatus,
       note: noteValue.trim() || null,
     });
@@ -170,12 +108,12 @@ export function TabAttendance() {
   };
 
   const monthAttendance = allAttendance.filter(a =>
-    a.employe === "abdessalem" &&
+    a.employe === employe &&
     a.date.startsWith(`${selYear}-${String(selMonth + 1).padStart(2, "0")}`)
   );
 
   const yearAttendance = allAttendance.filter(a =>
-    a.employe === "abdessalem" &&
+    a.employe === employe &&
     a.date.startsWith(`${selYear}-`)
   );
 
@@ -216,7 +154,7 @@ export function TabAttendance() {
       ["Présent", String(presentDays), "Absent", String(absentDays)],
       ["Congé", String(congeDays), "Jours ouvrables", String(workingDays)],
     ];
-    printTable(`Présences Abdessalem — ${getMonthName(selMonth)} ${selYear}`, headers, rows, summary, "");
+    printTable(`Présences ${employe} — ${getMonthName(selMonth)} ${selYear}`, headers, rows, summary, "");
   };
 
   const exportExcel = () => {
@@ -239,7 +177,7 @@ export function TabAttendance() {
       ["Présent", String(presentDays), "Absent", String(absentDays)],
       ["Congé", String(congeDays), "Jours ouvrables", String(workingDays)],
     ];
-    exportTableToCSV(`Présences Abdessalem — ${getMonthName(selMonth)} ${selYear}`, headers, rows, summary, `presences_abdessalem_${selYear}_${selMonth + 1}.csv`);
+    exportTableToCSV(`Présences ${employe} — ${getMonthName(selMonth)} ${selYear}`, headers, rows, summary, `presences_${employe}_${selYear}_${selMonth + 1}.csv`);
   };
 
   return (
@@ -247,7 +185,7 @@ export function TabAttendance() {
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2 className="text-lg font-semibold flex items-center gap-2">
           <UserCheck className="w-5 h-5" />
-          Suivi des Présences — Abdessalem
+          Suivi des Présences — <span className="capitalize">{employe}</span>
         </h2>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={exportPDF} data-testid="button-export-pdf-attendance">
@@ -321,7 +259,7 @@ export function TabAttendance() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map(y => (
+                  {yearOptions(2024).map(y => (
                     <SelectItem key={y} value={String(y)}>
                       {y}
                     </SelectItem>

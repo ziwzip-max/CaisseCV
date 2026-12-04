@@ -8,6 +8,19 @@ function todayFR(): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+// Les cellules viennent de saisies utilisateur : sans échappement, une désignation comme
+// <img onerror=…> s'exécuterait dans la fenêtre d'impression avec la session de l'admin.
+function escapeHtml(v: unknown): string {
+  return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+}
+
+// Guillemets si besoin, et neutralise les formules (=, +, -, @) qu'Excel exécuterait.
+function csvCell(v: unknown): string {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = "'" + s;
+  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 export function exportTableToCSV(
   title: string,
   headers: string[],
@@ -19,14 +32,14 @@ export function exportTableToCSV(
   let csv = bom;
   csv += `${title}\n`;
   csv += `Exporte le ${todayFR()}\n\n`;
-  csv += headers.join(";") + "\n";
+  csv += headers.map(csvCell).join(";") + "\n";
   rows.forEach(row => {
-    csv += row.join(";") + "\n";
+    csv += row.map(csvCell).join(";") + "\n";
   });
   if (summaryRows.length) {
     csv += "\n";
     summaryRows.forEach(row => {
-      csv += row.join(";") + "\n";
+      csv += row.map(csvCell).join(";") + "\n";
     });
   }
 
@@ -52,7 +65,7 @@ export function printTable(
     <html lang="fr">
     <head>
       <meta charset="utf-8">
-      <title>${title}</title>
+      <title>${escapeHtml(title)}</title>
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -146,8 +159,8 @@ export function printTable(
       <div class="doc-header">
         <div>
           <div class="brand-name">Registre de Caisse — Papeterie</div>
-          <h1>${title}</h1>
-          ${userName ? `<div class="meta">Utilisateur : ${userName}</div>` : ""}
+          <h1>${escapeHtml(title)}</h1>
+          ${userName ? `<div class="meta">Utilisateur : ${escapeHtml(userName)}</div>` : ""}
         </div>
         <div class="doc-date">
           Exporté le<br><strong>${todayFR()}</strong>
@@ -155,11 +168,11 @@ export function printTable(
       </div>
       <table>
         <thead>
-          <tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr>
+          <tr>${headers.map(h => `<th>${escapeHtml(h)}</th>`).join("")}</tr>
         </thead>
         <tbody>
-          ${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}
-          ${summaryRows.map(row => `<tr class="summary">${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}
+          ${rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}
+          ${summaryRows.map(row => `<tr class="summary">${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}
         </tbody>
       </table>
       <div class="footer">Document généré automatiquement — Registre de Caisse</div>

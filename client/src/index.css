@@ -448,3 +448,16 @@ table tbody tr:hover {
     inset: -1px;
   }
 }
+
+/* Montants alignés en colonne dans tous les tableaux */
+td, th { font-variant-numeric: tabular-nums; }
+
+/* Mouvement réduit : animations et transitions coupées */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

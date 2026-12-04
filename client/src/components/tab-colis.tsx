@@ -10,12 +10,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth } from "@/lib/helpers";
+import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth, yearOptions, fmtDT, parseMontant, toInputDT } from "@/lib/helpers";
 import { exportTableToCSV, printTable } from "@/lib/export";
 import {
   Plus, Pencil, Trash2, Package, AlertTriangle, Search, CalendarIcon,
   Tag, Coins, ListChecks, FileText, FileSpreadsheet, ArrowUpDown, ArrowUp,
-  ArrowDown, ChevronLeft, ChevronRight, Upload, CheckCircle2, History, TrendingUp
+  ArrowDown, ChevronLeft, ChevronRight, Upload, CheckCircle2, History, TrendingUp, LayoutGrid, Rows3, Clock
 } from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
 import type { Colis, ColisEncaissement } from "@shared/schema";
@@ -23,6 +23,13 @@ import type { Colis, ColisEncaissement } from "@shared/schema";
 type SortKey = "date" | "designation" | "prix" | "etat";
 type SortDir = "asc" | "desc";
 const ROWS_PER_PAGE = 20;
+const RETARD_JOURS = 7;
+const VIEW_KEY = "caisse.colis.vue";
+
+function joursDepuis(date: string): number {
+  const [y, m, d] = date.split("-").map(Number);
+  return Math.floor((Date.now() - new Date(y, m - 1, d).getTime()) / 86_400_000);
+}
 
 export function TabColis() {
   const { isAdmin, user } = useAuth();
@@ -37,6 +44,13 @@ export function TabColis() {
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(1);
+  const [view, setView] = useState<"table" | "colonnes">(() => {
+    try { return localStorage.getItem(VIEW_KEY) === "colonnes" ? "colonnes" : "table"; } catch { return "table"; }
+  });
+  const changeView = (v: "table" | "colonnes") => {
+    setView(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch {}
+  };
 
   const [date, setDate] = useState(todayStr());
   const [designation, setDesignation] = useState("");
@@ -58,12 +72,13 @@ export function TabColis() {
   });
 
   const encaissementMutation = useMutation({
-    mutationFn: async (data: { date: string; montant: number; nbColis: number; moisLabel: string; lastColisId: number }) => {
+    mutationFn: async (data: { date: string; moisLabel: string }) => {
       await apiRequest("POST", "/api/colis-encaissements", data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/colis-encaissements"] });
-      toast({ title: "✅ Encaissement enregistré", description: "Le solde a été remis à zéro." });
+      queryClient.invalidateQueries({ queryKey: ["/api/colis"] });
+      toast({ title: "Encaissement enregistré", description: "Le solde a été remis à zéro." });
     },
     onError: (error: any) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
   });
@@ -107,8 +122,8 @@ export function TabColis() {
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    const p = parseInt(prix);
-    if (!p || p < 1) return;
+    const p = parseMontant(prix);
+    if (!(p > 0)) return;
     addMutation.mutate({ date, designation, prix: p, etat, recupere: false });
   };
 
@@ -164,10 +179,10 @@ export function TabColis() {
         const cols = parsed[i];
         if (cols.length < 4) { errors.push(`Ligne ${i + 1}: pas assez de colonnes`); continue; }
         const [d, des, prixStr, et] = cols;
-        const p = parseInt(prixStr);
+        const p = parseMontant(prixStr);
         if (!d.match(/^\d{4}-\d{2}-\d{2}$/)) { errors.push(`Ligne ${i + 1}: date invalide`); continue; }
         if (!des) { errors.push(`Ligne ${i + 1}: désignation vide`); continue; }
-        if (isNaN(p) || p < 1) { errors.push(`Ligne ${i + 1}: prix invalide`); continue; }
+        if (!(p > 0)) { errors.push(`Ligne ${i + 1}: prix invalide`); continue; }
         const validEtat = ["En cours", "Livré", "Annulé"].includes(et) ? et : "En cours";
         rows.push({ date: d, designation: des, prix: p, etat: validEtat, recupere: false });
       }
@@ -200,17 +215,12 @@ export function TabColis() {
   const lastEncaissement = allEncaissements.length > 0
     ? allEncaissements.reduce((a, b) => a.id >= b.id ? a : b)
     : null;
-  const lastEncaisseColisId = lastEncaissement?.lastColisId ?? 0;
 
-  const unpaiedLivres = allColis.filter(c =>
-    c.etat === "Livré" &&
-    c.id > lastEncaisseColisId
-  );
+  // Un colis livré reste à encaisser tant qu'aucun encaissement ne l'a couvert (même livré en retard).
+  const unpaiedLivres = allColis.filter(c => c.etat === "Livré" && c.encaissementId == null);
 
   const sommeRecupererCumulee = unpaiedLivres.reduce((s, c) => s + c.prix, 0);
-  const sommeCeMois = livres.filter(c =>
-    c.id > lastEncaisseColisId
-  ).reduce((s, c) => s + c.prix, 0);
+  const sommeCeMois = livres.filter(c => c.encaissementId == null).reduce((s, c) => s + c.prix, 0);
   const sommeReport = sommeRecupererCumulee - sommeCeMois;
 
   const computeMoisLabel = (): string => {
@@ -229,27 +239,19 @@ export function TabColis() {
   };
 
   const handleEncaisser = () => {
-    if (sommeRecupererCumulee <= 0) return;
-    const today = todayStr();
-    const maxId = unpaiedLivres.length > 0 ? Math.max(...unpaiedLivres.map(c => c.id)) : 0;
-    encaissementMutation.mutate({
-      date: today,
-      montant: sommeRecupererCumulee,
-      nbColis: unpaiedLivres.length,
-      moisLabel: computeMoisLabel(),
-      lastColisId: maxId,
-    });
+    if (sommeRecupererCumulee <= 0 || encaissementMutation.isPending) return;
+    encaissementMutation.mutate({ date: todayStr(), moisLabel: computeMoisLabel() });
   };
 
   const exportPDF = () => {
     const headers = ["Date", "Désignation", "Prix (DT)", "État", "Récupéré"];
-    const rows = filteredAndSorted.map(c => [formatDateFR(c.date), c.designation, `${c.prix}`, c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
+    const rows = filteredAndSorted.map(c => [formatDateFR(c.date), c.designation, fmtDT(c.prix), c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
     printTable("Suivi des Colis", headers, rows, [], "");
   };
 
   const exportExcel = () => {
     const headers = ["Date", "Désignation", "Prix (DT)", "État", "Récupéré"];
-    const rows = filteredAndSorted.map(c => [formatDateFR(c.date), c.designation, `${c.prix}`, c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
+    const rows = filteredAndSorted.map(c => [formatDateFR(c.date), c.designation, fmtDT(c.prix), c.etat, c.etat === "Annulé" ? (c.recupere ? "Oui" : "Non") : "—"]);
     exportTableToCSV("Suivi des Colis", headers, rows, [], "registre_colis.csv");
   };
 
@@ -309,7 +311,7 @@ export function TabColis() {
                 <Coins className="w-3.5 h-3.5 text-amber-500" />
                 Prix article (DT)
               </Label>
-              <Input type="number" min="1" value={prix} onChange={(e) => setPrix(e.target.value)} placeholder="0" required data-testid="input-colis-prix" />
+              <Input type="number" min="0.001" step="0.001" inputMode="decimal" value={prix} onChange={(e) => setPrix(e.target.value)} placeholder="0" required data-testid="input-colis-prix" />
             </div>
             <div className="space-y-1">
               <Label className="text-xs flex items-center gap-1.5">
@@ -360,8 +362,16 @@ export function TabColis() {
                   <SelectItem value="Annulé">Annulé</SelectItem>
                 </SelectContent>
               </Select>
-              <Input type="date" value={filterDateFrom} onChange={(e) => { setFilterDateFrom(e.target.value); setPage(1); }} className="w-[130px] h-8 text-xs" />
-              <Input type="date" value={filterDateTo} onChange={(e) => { setFilterDateTo(e.target.value); setPage(1); }} className="w-[130px] h-8 text-xs" />
+              <Input type="date" value={filterDateFrom} onChange={(e) => { setFilterDateFrom(e.target.value); setPage(1); }} className="w-[130px] h-8 text-xs" aria-label="Date de début" />
+              <Input type="date" value={filterDateTo} onChange={(e) => { setFilterDateTo(e.target.value); setPage(1); }} className="w-[130px] h-8 text-xs" aria-label="Date de fin" />
+              <div className="flex rounded-md border overflow-hidden" role="group" aria-label="Affichage">
+                <Button type="button" size="sm" variant={view === "table" ? "default" : "ghost"} className="rounded-none h-8" aria-pressed={view === "table"} onClick={() => changeView("table")}>
+                  <Rows3 className="w-3.5 h-3.5 mr-1" />Tableau
+                </Button>
+                <Button type="button" size="sm" variant={view === "colonnes" ? "default" : "ghost"} className="rounded-none h-8" aria-pressed={view === "colonnes"} onClick={() => changeView("colonnes")}>
+                  <LayoutGrid className="w-3.5 h-3.5 mr-1" />Colonnes
+                </Button>
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -376,6 +386,11 @@ export function TabColis() {
                 <p className="text-xs text-muted-foreground mt-1">Essayez de modifier les filtres</p>
               )}
             </div>
+          ) : view === "colonnes" ? (
+            <ColisBoard
+              colis={filteredAndSorted}
+              onEtat={(c, etat) => updateEtatMutation.mutate({ id: c.id, etat, recupere: etat === "Annulé" ? c.recupere : false })}
+            />
           ) : (
             <>
               <div className="overflow-x-auto -mx-6">
@@ -403,7 +418,7 @@ export function TabColis() {
                       <tr key={c.id} className="border-b last:border-b-0">
                         <td className="px-4 py-2.5">{formatDateFR(c.date)}</td>
                         <td className="px-4 py-2.5">{c.designation}</td>
-                        <td className="px-4 py-2.5 text-right font-medium">{c.prix} DT</td>
+                        <td className="px-4 py-2.5 text-right font-medium tabular-nums whitespace-nowrap">{formatMontant(c.prix)}</td>
                         <td className="px-4 py-2.5 text-center">
                           <Select
                             value={c.etat}
@@ -450,10 +465,10 @@ export function TabColis() {
                         {isAdmin && (
                           <td className="px-4 py-2.5 text-center">
                             <div className="flex items-center justify-center gap-1">
-                              <Button size="icon" variant="ghost" onClick={() => setEditingColis(c)} data-testid={`button-edit-colis-${c.id}`}>
+                              <Button size="icon" variant="ghost" onClick={() => setEditingColis(c)} aria-label={`Modifier ${c.designation}`} data-testid={`button-edit-colis-${c.id}`}>
                                 <Pencil className="w-3.5 h-3.5" />
                               </Button>
-                              <Button size="icon" variant="ghost" onClick={() => undoDeleteColis(c.id, c)} data-testid={`button-delete-colis-${c.id}`}>
+                              <Button size="icon" variant="ghost" onClick={() => undoDeleteColis(c.id, c)} aria-label={`Supprimer ${c.designation}`} data-testid={`button-delete-colis-${c.id}`}>
                                 <Trash2 className="w-3.5 h-3.5 text-destructive" />
                               </Button>
                             </div>
@@ -468,11 +483,11 @@ export function TabColis() {
                 <div className="flex items-center justify-between mt-3 pt-3 border-t text-xs text-muted-foreground">
                   <span>{filteredAndSorted.length} colis</span>
                   <div className="flex items-center gap-1">
-                    <Button size="icon" variant="ghost" className="h-7 w-7" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
+                    <Button size="icon" variant="ghost" className="h-10 w-10" aria-label="Page précédente" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </Button>
                     <span className="px-2">Page {page} / {totalPages}</span>
-                    <Button size="icon" variant="ghost" className="h-7 w-7" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
+                    <Button size="icon" variant="ghost" className="h-10 w-10" aria-label="Page suivante" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </Button>
                   </div>
@@ -499,7 +514,7 @@ export function TabColis() {
               <Select value={String(selYear)} onValueChange={(v) => setSelYear(parseInt(v))}>
                 <SelectTrigger className="w-[90px] h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {[2026, 2027, 2028, 2029, 2030].map(y => (
+                  {yearOptions().map(y => (
                     <SelectItem key={y} value={String(y)}>{y}</SelectItem>
                   ))}
                 </SelectContent>
@@ -620,7 +635,7 @@ export function TabColis() {
           </DialogHeader>
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">
-              Format : <code>date,designation,prix,etat</code> (ex: 2026-02-27,Cartouche,85,En cours)
+              Format : <code>date,designation,prix,etat</code> (ex : 2026-02-27,Cartouche,85.500,En cours). Le séparateur « ; » d'Excel est accepté.
             </p>
             {csvErrors.length > 0 && (
               <div className="p-2 rounded bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-400 max-h-24 overflow-y-auto">
@@ -635,7 +650,7 @@ export function TabColis() {
                   </thead>
                   <tbody>
                     {csvPreview.slice(0, 10).map((row, i) => (
-                      <tr key={i} className="border-t"><td className="px-2 py-1">{row.date}</td><td className="px-2 py-1">{row.designation}</td><td className="px-2 py-1 text-right">{row.prix} DT</td><td className="px-2 py-1 text-center">{row.etat}</td></tr>
+                      <tr key={i} className="border-t"><td className="px-2 py-1">{row.date}</td><td className="px-2 py-1">{row.designation}</td><td className="px-2 py-1 text-right tabular-nums whitespace-nowrap">{formatMontant(row.prix)}</td><td className="px-2 py-1 text-center">{row.etat}</td></tr>
                     ))}
                     {csvPreview.length > 10 && <tr><td colSpan={4} className="px-2 py-1 text-center text-muted-foreground">...et {csvPreview.length - 10} autres</td></tr>}
                   </tbody>
@@ -659,14 +674,14 @@ export function TabColis() {
 function EditColisForm({ colis, onSave, loading, onClose }: { colis: Colis; onSave: (data: any) => void; loading: boolean; onClose: () => void }) {
   const [date, setDate] = useState(colis.date);
   const [designation, setDesignation] = useState(colis.designation);
-  const [prix, setPrix] = useState(String(colis.prix));
+  const [prix, setPrix] = useState(toInputDT(colis.prix));
   const [etat, setEtat] = useState(colis.etat);
 
   return (
     <div className="space-y-3">
       <div className="space-y-1"><Label className="text-xs">Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
       <div className="space-y-1"><Label className="text-xs">Désignation</Label><Input value={designation} onChange={(e) => setDesignation(e.target.value)} /></div>
-      <div className="space-y-1"><Label className="text-xs">Prix (DT)</Label><Input type="number" min="1" value={prix} onChange={(e) => setPrix(e.target.value)} /></div>
+      <div className="space-y-1"><Label className="text-xs">Prix (DT)</Label><Input type="number" min="0.001" step="0.001" inputMode="decimal" value={prix} onChange={(e) => setPrix(e.target.value)} /></div>
       <div className="space-y-1">
         <Label className="text-xs">État</Label>
         <Select value={etat} onValueChange={setEtat}>
@@ -680,10 +695,68 @@ function EditColisForm({ colis, onSave, loading, onClose }: { colis: Colis; onSa
       </div>
       <DialogFooter className="gap-2 sm:gap-0">
         <Button variant="secondary" onClick={onClose}>Annuler</Button>
-        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: colis.id, date, designation, prix: parseInt(prix), etat })} disabled={loading}>
+        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: colis.id, date, designation, prix: parseMontant(prix), etat })} disabled={loading}>
           {loading ? "Enregistrement..." : "Enregistrer"}
         </Button>
       </DialogFooter>
+    </div>
+  );
+}
+
+// Vue en colonnes : un colis par carte, l'état se change avec un menu (utilisable au clavier).
+function ColisBoard({ colis, onEtat }: { colis: Colis[]; onEtat: (c: Colis, etat: string) => void }) {
+  const enCours = colis.filter(c => c.etat === "En cours").sort((a, b) => a.date.localeCompare(b.date));
+  const aEncaisser = colis.filter(c => c.etat === "Livré" && c.encaissementId == null);
+  const encaisses = colis.filter(c => c.etat === "Livré" && c.encaissementId != null);
+  const annules = colis.filter(c => c.etat === "Annulé");
+  const columns = [
+    { title: "En cours", items: enCours, tone: "border-blue-300 dark:border-blue-800" },
+    { title: "Livré, à encaisser", items: aEncaisser, tone: "border-amber-300 dark:border-amber-800" },
+    { title: "Encaissé", items: encaisses, tone: "border-green-300 dark:border-green-800", locked: true },
+    { title: "Annulé", items: annules, tone: "border-muted" },
+  ];
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      {columns.map(col => (
+        <section key={col.title} className={`rounded-lg border-t-4 ${col.tone} bg-muted/30 p-2`} aria-label={col.title}>
+          <h4 className="flex justify-between text-sm font-semibold px-1 pb-2">
+            <span>{col.title}</span>
+            <span className="tabular-nums text-muted-foreground">{col.items.length} · {formatMontant(col.items.reduce((s, c) => s + c.prix, 0))}</span>
+          </h4>
+          <ul className="space-y-2 max-h-[520px] overflow-y-auto">
+            {col.items.slice(0, 50).map(c => {
+              const age = joursDepuis(c.date);
+              const late = c.etat === "En cours" && age > RETARD_JOURS;
+              return (
+                <li key={c.id} className={`rounded-md border bg-card p-2 text-sm ${late ? "border-red-400 shadow-[inset_3px_0_0_theme(colors.red.500)]" : ""}`}>
+                  <p className="font-medium leading-tight break-words">{c.designation}</p>
+                  <p className="flex justify-between gap-2 text-xs text-muted-foreground mt-1">
+                    <span>{formatDateFR(c.date)}</span>
+                    <span className="font-semibold text-foreground tabular-nums whitespace-nowrap">{formatMontant(c.prix)}</span>
+                  </p>
+                  {late && (
+                    <p className="flex items-center gap-1 text-xs font-medium text-red-600 dark:text-red-400 mt-1">
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />En cours depuis {age} jours
+                    </p>
+                  )}
+                  {!col.locked && (
+                    <Select value={c.etat} onValueChange={(v) => onEtat(c, v)}>
+                      <SelectTrigger className="h-9 mt-2 text-xs" aria-label={`État de ${c.designation}`}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="En cours">En cours</SelectItem>
+                        <SelectItem value="Livré">Livré</SelectItem>
+                        <SelectItem value="Annulé">Annulé</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </li>
+              );
+            })}
+            {col.items.length > 50 && <li className="text-xs text-muted-foreground px-1">+ {col.items.length - 50} autres : utilisez les filtres ou la vue Tableau.</li>}
+            {col.items.length === 0 && <li className="text-xs text-muted-foreground px-1 py-4 text-center">Aucun colis</li>}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

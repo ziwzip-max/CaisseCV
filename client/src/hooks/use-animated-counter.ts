@@ -9,6 +9,12 @@ export function useAnimatedCounter(target: number, duration = 600): number {
     const start = prevTarget.current;
     const diff = target - start;
     if (diff === 0) return;
+    // Mouvement réduit demandé par le système : valeur finale tout de suite
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      prevTarget.current = target;
+      setDisplay(target);
+      return;
+    }
 
     const startTime = performance.now();
 

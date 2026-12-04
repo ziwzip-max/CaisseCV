@@ -11,14 +11,19 @@ const INVALIDATION_MAP: Record<string, string[]> = {
   "colis:deleted": ["/api/colis"],
   "colis:etat": ["/api/colis"],
   "colis:bulk": ["/api/colis"],
+  "colis:encaissement": ["/api/colis", "/api/colis-encaissements"],
   "caisse:reset": ["/api/caisse/balance", "/api/transactions"],
+  "journal:updated": ["/api/journal-depenses"],
+  "salary:updated": ["/api/salary-config", "/api/salary-payments"],
+  "attendance:updated": ["/api/attendance"],
+  "notes:updated": ["/api/daily-notes"],
+  "employees:updated": ["/api/employees"],
   "facture:created": ["/api/factures", "/api/stats"],
   "facture:updated": ["/api/factures", "/api/stats"],
   "facture:deleted": ["/api/factures", "/api/stats"],
   "salaire:created": ["/api/salaires", "/api/stats"],
   "salaire:updated": ["/api/salaires", "/api/stats"],
   "salaire:deleted": ["/api/salaires", "/api/stats"],
-  "backup:restored": ["/api/transactions", "/api/colis", "/api/factures", "/api/salaires", "/api/caisse/balance", "/api/stats"],
 };
 
 export function useWebSocket() {
@@ -34,6 +39,7 @@ export function useWebSocket() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          if (data.type === "backup:restored") return void queryClient.invalidateQueries();
           const keys = INVALIDATION_MAP[data.type];
           if (keys) {
             keys.forEach((key) => {

@@ -18,6 +18,10 @@ export const caisseResets = pgTable("caisse_resets", {
   resetDate: timestamp("reset_date").notNull().defaultNow(),
   resetBy: text("reset_by").notNull(),
   lastTxId: integer("last_tx_id").notNull().default(0),
+  // Clôture de journée : solde calculé, espèces comptées et commentaire (null pour les anciennes remises à zéro)
+  soldeTheorique: integer("solde_theorique"),
+  especesComptees: integer("especes_comptees"),
+  commentaire: text("commentaire"),
 });
 
 export const insertCaisseResetSchema = createInsertSchema(caisseResets).omit({ id: true });
@@ -29,11 +33,14 @@ export const transactions = pgTable("transactions", {
   date: text("date").notNull(),
   type: text("type").notNull(),
   description: text("description").notNull(),
-  montant: integer("montant").notNull(),
+  montant: integer("montant").notNull(), // en millimes ; négatif pour une sortie de caisse
   createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  // Identifiant généré par le navigateur : une saisie hors ligne renvoyée deux fois n'est enregistrée qu'une fois
+  clientRef: text("client_ref").unique(),
 });
 
-export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true });
+export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, createdAt: true });
 export type InsertTransaction = z.infer<typeof insertTransactionSchema>;
 export type Transaction = typeof transactions.$inferSelect;
 
@@ -44,9 +51,11 @@ export const colis = pgTable("colis", {
   prix: integer("prix").notNull(),
   etat: text("etat").notNull().default("En cours"),
   recupere: boolean("recupere").notNull().default(false),
+  // null = livré mais pas encore encaissé ; sinon id de l'encaissement qui l'a couvert
+  encaissementId: integer("encaissement_id"),
 });
 
-export const insertColisSchema = createInsertSchema(colis).omit({ id: true });
+export const insertColisSchema = createInsertSchema(colis).omit({ id: true, encaissementId: true });
 export type InsertColis = z.infer<typeof insertColisSchema>;
 export type Colis = typeof colis.$inferSelect;
 
@@ -167,3 +176,9 @@ export const auditLog = pgTable("audit_log", {
 export const insertAuditLogSchema = createInsertSchema(auditLog).omit({ id: true, createdAt: true });
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
 export type AuditLog = typeof auditLog.$inferSelect;
+
+// Réglages internes (ex. unité des montants après migration en millimes)
+export const appMeta = pgTable("app_meta", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
