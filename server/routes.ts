@@ -2,17 +2,24 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { type Server } from "http";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
-import pg from "pg";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
-import { storage } from "./storage";
+import { createInsertSchema } from "drizzle-zod";
+import { storage, BACKUP_TABLES, type BackupTable } from "./storage";
+import { db, pool } from "./db";
+import { buildBackup, listAutoBackups, startAutoBackup, BACKUP_DIR, BACKUP_FILE, BACKUP_VERSION } from "./backup";
+import { todayLocal } from "./dates";
 import { seedDatabase } from "./seed";
 import {
   insertTransactionSchema,
   insertColisSchema,
   insertFactureSchema,
   insertSalaireSchema,
+  insertSalaryConfigSchema,
+  insertAttendanceSchema,
+  insertDailyNoteSchema,
+  transactions, colis, salaires, caisseResets,
 } from "@shared/schema";
 
 const PgStore = connectPgSimple(session);
@@ -53,6 +60,14 @@ function validate(schema: z.ZodSchema) {
   };
 }
 
+const idParam = (req: Request) => parseInt(String(req.params.id), 10);
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+async function currentUsername(req: Request): Promise<string> {
+  const user = await storage.getUser(req.session.userId!);
+  return user?.username || "inconnu";
+}
+
 function getUserAgent(req: Request): string {
   const ua = req.headers["user-agent"];
   return Array.isArray(ua) ? ua[0] ?? "" : ua ?? "";
@@ -68,7 +83,7 @@ function broadcast(type: string, payload?: any) {
       client.send(message);
     }
   });
-  if (type.startsWith("transaction:") || type.startsWith("colis:") || type.startsWith("facture:") || type.startsWith("salaire:") || type === "backup:restored") {
+  if (type.startsWith("transaction:") || type.startsWith("colis:") || type.startsWith("facture:") || type.startsWith("salaire:") || type === "caisse:reset" || type === "backup:restored") {
     invalidateStatsCache();
   }
 }
@@ -88,26 +103,41 @@ export async function registerRoutes(
     throw new Error("SESSION_SECRET environment variable is required but not set. Set it in Replit Secrets.");
   }
 
-  const sessionPool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const sessionMiddleware = session({
+    secret: sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    store: new PgStore({
+      pool,
+      createTableIfMissing: true,
+    }),
+    cookie: {
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+    },
+  });
+  app.use(sessionMiddleware);
 
-  app.use(
-    session({
-      secret: sessionSecret,
-      resave: false,
-      saveUninitialized: false,
-      store: new PgStore({
-        pool: sessionPool,
-        createTableIfMissing: true,
-      }),
-      cookie: {
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-      },
-    })
-  );
+  // WebSocket réservé aux utilisateurs connectés : les messages contiennent des données de caisse.
+  wss = new WebSocketServer({ noServer: true });
+  httpServer.on("upgrade", (req, socket, head) => {
+    if (!req.url?.startsWith("/ws")) return; // autres upgrades (HMR Vite en dev)
+    sessionMiddleware(req as any, {} as any, () => {
+      if (!(req as any).session?.userId) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+    });
+  });
 
-  wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+  // Toute route avec :id exige un entier positif
+  app.param("id", (req, res, next, value) => {
+    if (!/^\d+$/.test(String(value))) return res.status(400).json({ message: "ID invalide" });
+    next();
+  });
 
   const loginLimiter = rateLimit({
     windowMs: 60 * 1000,
@@ -131,7 +161,7 @@ export async function registerRoutes(
 
   app.get("/api/health", async (_req, res) => {
     try {
-      await sessionPool.query("SELECT 1");
+      await pool.query("SELECT 1");
       res.json({ status: "ok", db: true, uptime: process.uptime() });
     } catch {
       res.status(503).json({ status: "error", db: false, uptime: process.uptime() });
@@ -156,8 +186,12 @@ export async function registerRoutes(
     if (!valid) {
       return res.status(401).json({ message: "Identifiants incorrects" });
     }
-    req.session.userId = user.id;
-    res.json({ id: user.id, username: user.username, role: user.role, password: "" });
+    // Nouvel identifiant de session à chaque connexion (évite la fixation de session)
+    req.session.regenerate((err) => {
+      if (err) return res.status(500).json({ message: "Erreur de session" });
+      req.session.userId = user.id;
+      res.json({ id: user.id, username: user.username, role: user.role, password: "" });
+    });
   });
 
   app.get("/api/auth/me", async (req, res) => {
@@ -168,14 +202,17 @@ export async function registerRoutes(
   });
 
   app.post("/api/auth/logout", (req, res) => {
-    req.session.destroy(() => {});
-    res.json({ ok: true });
+    req.session.destroy(() => {
+      res.clearCookie("connect.sid");
+      res.json({ ok: true });
+    });
   });
 
   app.put("/api/auth/password", requireAdmin, async (req, res) => {
-    const schema = z.object({ username: z.string().min(1), password: z.string().min(3) });
+    const schema = z.object({ username: z.string().min(1), password: z.string().min(6) });
     const result = schema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
+    if (!(await storage.getUserByUsername(result.data.username))) return res.status(404).json({ message: "Utilisateur inconnu" });
     await storage.updatePassword(result.data.username, result.data.password);
     const admin = await storage.getUser(req.session.userId!);
     await storage.createAuditEntry("password_change", admin?.username || "admin", JSON.stringify({ targetUser: result.data.username }), getUserAgent(req));
@@ -187,8 +224,24 @@ export async function registerRoutes(
     res.json(txs);
   });
 
-  app.post("/api/transactions", requireAuth, validate(insertTransactionSchema), async (req, res) => {
-    const tx = await storage.createTransaction(req.body);
+  // Services / Ventes : montant positif. Sortie de caisse : le client envoie un montant positif
+  // et un motif, le serveur l'enregistre en négatif pour qu'il soit déduit du solde.
+  const newTransactionSchema = z.object({
+    date: dateSchema,
+    type: z.enum(["Services", "Ventes", "Sortie"]),
+    description: z.string().trim().max(200).optional().default(""),
+    montant: z.number().int().positive().max(100_000_000),
+    clientRef: z.string().min(8).max(64).optional(),
+  }).refine(t => t.type !== "Sortie" || t.description.length > 0, { message: "Motif obligatoire pour une sortie", path: ["description"] });
+
+  app.post("/api/transactions", requireAuth, validate(newTransactionSchema), async (req, res) => {
+    const { date, type, description, montant, clientRef } = req.body;
+    const tx = await storage.createTransaction({
+      date, type, clientRef: clientRef ?? null,
+      description: description || type,
+      montant: type === "Sortie" ? -montant : montant,
+      createdBy: await currentUsername(req),
+    });
     broadcast("transaction:created", tx);
     res.json(tx);
   });
@@ -202,21 +255,32 @@ export async function registerRoutes(
     res.json(created);
   });
 
-  app.put("/api/transactions/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+  app.put("/api/transactions/:id", requireAdmin, validate(insertTransactionSchema.partial()), async (req, res) => {
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const tx = await storage.updateTransaction(id, req.body);
     if (tx) broadcast("transaction:updated", tx);
     res.json(tx);
   });
 
-  app.delete("/api/transactions/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
-    if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
+  // L'admin supprime tout. L'employé peut annuler sa propre saisie pendant 15 minutes,
+  // tant que la caisse n'a pas été clôturée entre-temps.
+  const UNDO_WINDOW_MS = 15 * 60 * 1000;
+  app.delete("/api/transactions/:id", requireAuth, async (req, res) => {
+    const id = idParam(req);
+    const user = await storage.getUser(req.session.userId!);
+    const tx = await storage.getTransaction(id);
+    if (!tx) return res.status(404).json({ message: "Transaction introuvable" });
+    if (user?.role !== "administrateur") {
+      const lastReset = await storage.getLastReset();
+      const recent = tx.createdAt && Date.now() - new Date(tx.createdAt).getTime() < UNDO_WINDOW_MS;
+      if (tx.createdBy !== user?.username || !recent || (lastReset && tx.id <= lastReset.lastTxId)) {
+        return res.status(403).json({ message: "Seules vos saisies de moins de 15 minutes peuvent être annulées." });
+      }
+    }
     await storage.deleteTransaction(id);
     broadcast("transaction:deleted", { id });
-    const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("delete_transaction", admin?.username || "admin", JSON.stringify({ transactionId: id }), getUserAgent(req));
+    await storage.createAuditEntry("delete_transaction", user?.username || "inconnu", JSON.stringify({ transactionId: id, type: tx.type, montant: tx.montant, date: tx.date }), getUserAgent(req));
     res.json({ ok: true });
   });
 
@@ -225,14 +289,45 @@ export async function registerRoutes(
     res.json(balance);
   });
 
-  app.post("/api/caisse/reset", requireAdmin, async (req, res) => {
-    const user = await storage.getUser(req.session.userId!);
-    const allTx = await storage.getTransactions();
-    const lastTxId = allTx.length > 0 ? Math.max(...allTx.map(t => t.id)) : 0;
-    await storage.createReset({ resetDate: new Date(), resetBy: user?.username || "admin", lastTxId });
+  // Clôture de journée : espèces comptées (millimes) ; au-delà de 2 DT d'écart, un commentaire est exigé.
+  const ECART_TOLERE = 2000;
+  const clotureSchema = z.object({
+    especesComptees: z.number().int().nonnegative().max(100_000_000),
+    commentaire: z.string().trim().max(500).optional().default(""),
+  });
+  app.post("/api/caisse/reset", requireAdmin, validate(clotureSchema), async (req, res) => {
+    const username = await currentUsername(req);
+    const { especesComptees, commentaire } = req.body;
+    const ecart = especesComptees - (await storage.getBalance());
+    if (Math.abs(ecart) > ECART_TOLERE && !commentaire) {
+      return res.status(400).json({ message: "Écart de plus de 2 DT : expliquez-le dans le commentaire.", ecart });
+    }
+    const reset = await storage.createReset(username, especesComptees, commentaire || null);
     broadcast("caisse:reset");
-    await storage.createAuditEntry("caisse_reset", user?.username || "admin", JSON.stringify({ lastTxId, balance: await storage.getBalance() }), getUserAgent(req));
-    res.json({ ok: true });
+    await storage.createAuditEntry("caisse_reset", username, JSON.stringify({
+      lastTxId: reset.lastTxId, balance: reset.soldeTheorique, especesComptees, ecart: especesComptees - (reset.soldeTheorique ?? 0),
+    }), getUserAgent(req));
+    res.json(reset);
+  });
+
+  app.get("/api/caisse/clotures", requireAdmin, async (_req, res) => {
+    res.json(await storage.getClotures());
+  });
+
+  app.get("/api/employees", requireAuth, async (_req, res) => {
+    res.json(await storage.getEmployees());
+  });
+
+  const newEmployeeSchema = z.object({
+    username: z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{2,30}$/, "2 à 30 caractères : lettres, chiffres, . _ -"),
+    password: z.string().min(6),
+  });
+  app.post("/api/employees", requireAdmin, validate(newEmployeeSchema), async (req, res) => {
+    if (await storage.getUserByUsername(req.body.username)) return res.status(409).json({ message: "Ce nom d'utilisateur existe déjà" });
+    const u = await storage.createUser({ username: req.body.username, password: req.body.password, role: "employe" });
+    broadcast("employees:updated");
+    await storage.createAuditEntry("create_employee", await currentUsername(req), JSON.stringify({ username: u.username }), getUserAgent(req));
+    res.json({ id: u.id, username: u.username });
   });
 
   app.get("/api/colis", requireAuth, async (_req, res) => {
@@ -255,16 +350,18 @@ export async function registerRoutes(
     res.json(created);
   });
 
-  app.put("/api/colis/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+  app.put("/api/colis/:id", requireAdmin, validate(insertColisSchema.partial()), async (req, res) => {
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const c = await storage.updateColis(id, req.body);
     if (c) broadcast("colis:updated", c);
     res.json(c);
   });
 
-  app.patch("/api/colis/:id/etat", requireAuth, async (req, res) => {
-    const id = parseInt(req.params.id);
+  const colisEtatSchema = z.object({ etat: z.enum(["En cours", "Livré", "Annulé"]), recupere: z.boolean().optional() });
+
+  app.patch("/api/colis/:id/etat", requireAuth, validate(colisEtatSchema), async (req, res) => {
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const { etat, recupere } = req.body;
     await storage.updateColisEtat(id, etat, !!recupere);
@@ -273,7 +370,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/colis/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteColis(id);
     broadcast("colis:deleted", { id });
@@ -288,22 +385,16 @@ export async function registerRoutes(
   });
 
   const encaissementSchema = z.object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    montant: z.number().int().positive(),
-    nbColis: z.number().int().nonnegative(),
+    date: dateSchema,
     moisLabel: z.string().min(1),
-    lastColisId: z.number().int().nonnegative().default(0),
   });
 
-  app.post("/api/colis-encaissements", requireAdmin, async (req, res) => {
-    const result = encaissementSchema.safeParse(req.body);
-    if (!result.success) {
-      return res.status(400).json({ message: "Données invalides", errors: result.error.flatten().fieldErrors });
-    }
-    const { date, montant, nbColis, moisLabel, lastColisId } = result.data;
-    const e = await storage.createColisEncaissement({ date, montant, nbColis, moisLabel, lastColisId });
-    const admin = await storage.getUser(req.session.userId!);
-    await storage.createAuditEntry("encaissement_colis", admin?.username || "admin", JSON.stringify({ montant, nbColis, moisLabel }), getUserAgent(req));
+  // Le serveur calcule lui-même le montant à partir des colis livrés non encaissés.
+  app.post("/api/colis-encaissements", requireAdmin, validate(encaissementSchema), async (req, res) => {
+    const e = await storage.encaisserColis(req.body.date, req.body.moisLabel);
+    if (!e) return res.status(409).json({ message: "Aucun colis livré à encaisser" });
+    broadcast("colis:encaissement", e);
+    await storage.createAuditEntry("encaissement_colis", await currentUsername(req), JSON.stringify({ montant: e.montant, nbColis: e.nbColis, moisLabel: e.moisLabel }), getUserAgent(req));
     res.json(e);
   });
 
@@ -318,8 +409,8 @@ export async function registerRoutes(
     res.json(f);
   });
 
-  app.put("/api/factures/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+  app.put("/api/factures/:id", requireAdmin, validate(insertFactureSchema.partial()), async (req, res) => {
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const f = await storage.updateFacture(id, req.body);
     if (f) broadcast("facture:updated", f);
@@ -327,7 +418,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/factures/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteFacture(id);
     broadcast("facture:deleted", { id });
@@ -346,7 +437,7 @@ export async function registerRoutes(
     const isAdmin = user?.role === "administrateur";
     const body = { ...req.body };
     if (!isAdmin) {
-      body.employe = user?.username || "abdessalem";
+      body.employe = user?.username;
       body.saisieParEmploye = true;
     }
     const parsed = insertSalaireSchema.safeParse(body);
@@ -356,8 +447,8 @@ export async function registerRoutes(
     res.json(s);
   });
 
-  app.put("/api/salaires/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+  app.put("/api/salaires/:id", requireAdmin, validate(insertSalaireSchema.partial()), async (req, res) => {
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     const s = await storage.updateSalaire(id, req.body);
     if (s) broadcast("salaire:updated", s);
@@ -365,7 +456,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/salaires/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+    const id = idParam(req);
     if (isNaN(id)) return res.status(400).json({ message: "ID invalide" });
     await storage.deleteSalaire(id);
     broadcast("salaire:deleted", { id });
@@ -379,27 +470,23 @@ export async function registerRoutes(
     res.json(all);
   });
 
-  app.post("/api/journal-depenses", requireAuth, async (req, res) => {
-    const { date, montant, note } = req.body;
-    if (!date || typeof date !== "string") return res.status(400).json({ message: "date invalide" });
-    const m = parseInt(montant);
-    if (isNaN(m) || m < 0) return res.status(400).json({ message: "montant invalide" });
-    const result = await storage.upsertJournalDepense({ date, montant: m, note: note || "" });
-    res.json(result);
+  const journalDepenseSchema = z.object({
+    date: dateSchema,
+    montant: z.coerce.number().int().nonnegative(),
+    note: z.string().optional().default(""),
   });
-
-  app.put("/api/journal-depenses", requireAuth, async (req, res) => {
-    const { date, montant, note } = req.body;
-    if (!date || typeof date !== "string") return res.status(400).json({ message: "date invalide" });
-    const m = parseInt(montant);
-    if (isNaN(m) || m < 0) return res.status(400).json({ message: "montant invalide" });
-    const result = await storage.upsertJournalDepense({ date, montant: m, note: note || "" });
+  const upsertJournal = async (req: Request, res: Response) => {
+    const result = await storage.upsertJournalDepense(req.body);
+    broadcast("journal:updated", result);
     res.json(result);
-  });
+  };
+  app.post("/api/journal-depenses", requireAuth, validate(journalDepenseSchema), upsertJournal);
+  app.put("/api/journal-depenses", requireAuth, validate(journalDepenseSchema), upsertJournal);
 
   app.get("/api/stats/:month/:year", requireAuth, async (req, res) => {
-    const month = parseInt(req.params.month);
-    const year = parseInt(req.params.year);
+    const month = parseInt(String(req.params.month), 10);
+    const year = parseInt(String(req.params.year), 10);
+    if (!(month >= 0 && month <= 11) || !(year >= 2000 && year <= 2100)) return res.status(400).json({ message: "Mois ou année invalide" });
     const monthStr = String(month + 1).padStart(2, "0");
     const prefix = `${year}-${monthStr}`;
     const cacheKey = `month:${prefix}`;
@@ -418,20 +505,22 @@ export async function registerRoutes(
 
     const totalServices = monthTx.filter(t => t.type === "Services").reduce((s, t) => s + t.montant, 0);
     const totalVentes = monthTx.filter(t => t.type === "Ventes").reduce((s, t) => s + t.montant, 0);
+    const totalSorties = -monthTx.filter(t => t.type === "Sortie").reduce((s, t) => s + t.montant, 0);
     const revenusColis = monthColis.filter(c => c.etat === "Livré").reduce((s, c) => s + c.prix, 0);
     const totalFactures = monthFactures.reduce((s, f) => s + f.montantTtc, 0);
     const totalSalaires = monthSalaires.reduce((s, a) => s + a.montant, 0);
     const totalRevenus = totalServices + totalVentes + revenusColis;
-    const totalDepenses = totalFactures + totalSalaires;
+    const totalDepenses = totalFactures + totalSalaires + totalSorties;
     const soldeNet = totalRevenus - totalDepenses;
 
-    const data = { totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalDepenses, soldeNet };
+    const data = { totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalSorties, totalDepenses, soldeNet };
     statsCache.set(cacheKey, { data, expiresAt: Date.now() + 60_000 });
     res.json(data);
   });
 
   app.get("/api/stats/year/:year", requireAuth, async (req, res) => {
-    const year = parseInt(req.params.year);
+    const year = parseInt(String(req.params.year), 10);
+    if (!(year >= 2000 && year <= 2100)) return res.status(400).json({ message: "Année invalide" });
     const cacheKey = `year:${year}`;
 
     const cached = statsCache.get(cacheKey);
@@ -451,12 +540,13 @@ export async function registerRoutes(
         ]);
         const totalServices = monthTx.filter(t => t.type === "Services").reduce((s, t) => s + t.montant, 0);
         const totalVentes = monthTx.filter(t => t.type === "Ventes").reduce((s, t) => s + t.montant, 0);
+        const totalSorties = -monthTx.filter(t => t.type === "Sortie").reduce((s, t) => s + t.montant, 0);
         const revenusColis = monthColis.filter(c => c.etat === "Livré").reduce((s, c) => s + c.prix, 0);
         const totalFactures = monthFactures.reduce((s, f) => s + f.montantTtc, 0);
         const totalSalaires = monthSalaires.reduce((s, a) => s + a.montant, 0);
         const totalRevenus = totalServices + totalVentes + revenusColis;
-        const totalDepenses = totalFactures + totalSalaires;
-        return { month: i, totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalDepenses, soldeNet: totalRevenus - totalDepenses };
+        const totalDepenses = totalFactures + totalSalaires + totalSorties;
+        return { month: i, totalServices, totalVentes, revenusColis, totalRevenus, totalFactures, totalSalaires, totalSorties, totalDepenses, soldeNet: totalRevenus - totalDepenses };
       })
     );
 
@@ -469,8 +559,9 @@ export async function registerRoutes(
     res.json(configs);
   });
 
-  app.post("/api/salary-config", requireAdmin, async (req, res) => {
+  app.post("/api/salary-config", requireAdmin, validate(insertSalaryConfigSchema), async (req, res) => {
     const config = await storage.upsertSalaryConfig(req.body);
+    broadcast("salary:updated");
     res.json(config);
   });
 
@@ -483,6 +574,7 @@ export async function registerRoutes(
     const { employe, mois, vire, dateVirement } = req.body;
     if (!employe || !mois) return res.status(400).json({ message: "employe et mois sont requis" });
     const payment = await storage.upsertSalaryPayment({ employe, mois, vire: !!vire, dateVirement: dateVirement || null });
+    broadcast("salary:updated");
     res.json(payment);
   });
 
@@ -493,36 +585,40 @@ export async function registerRoutes(
     const todayDate = today.getDate();
 
     const existingAll = await storage.getAttendance();
-    const existingDates = new Set(
-      existingAll.filter(a => a.employe === "abdessalem").map(a => a.date)
-    );
-
-    for (let day = 1; day <= todayDate; day++) {
-      const d = new Date(year, month, day);
-      if (d.getDay() === 0) continue;
-      const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      if (!existingDates.has(dateStr)) {
-        await storage.upsertAttendance({ date: dateStr, employe: "abdessalem", present: true, status: "Présent", note: null });
+    let filled = false;
+    // Jours ouvrés (hors dimanche) du mois en cours sans saisie : présents par défaut, pour chaque employé
+    for (const emp of await storage.getEmployees()) {
+      const existingDates = new Set(existingAll.filter(a => a.employe === emp.username).map(a => a.date));
+      const missing: string[] = [];
+      for (let day = 1; day <= todayDate; day++) {
+        const d = new Date(year, month, day);
+        if (d.getDay() === 0) continue;
+        const dateStr = todayLocal(d);
+        if (!existingDates.has(dateStr)) missing.push(dateStr);
+      }
+      if (missing.length) {
+        await storage.fillMissingAttendance(emp.username, missing);
+        filled = true;
       }
     }
-
-    const all = await storage.getAttendance();
-    res.json(all);
+    res.json(filled ? await storage.getAttendance() : existingAll);
   });
 
-  app.post("/api/attendance", requireAuth, async (req, res) => {
-    const validStatuses = ["Présent", "Absent", "Congé"];
-    const status = req.body.status || "Présent";
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({ error: "Statut invalide" });
-    }
-    const a = await storage.upsertAttendance({ ...req.body, status });
+  const attendanceSchema = insertAttendanceSchema.extend({
+    date: dateSchema,
+    status: z.enum(["Présent", "Absent", "Congé"]).default("Présent"),
+  });
+
+  app.post("/api/attendance", requireAdmin, validate(attendanceSchema), async (req, res) => {
+    const a = await storage.upsertAttendance(req.body);
+    broadcast("attendance:updated");
     res.json(a);
   });
 
   app.delete("/api/attendance/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+    const id = idParam(req);
     await storage.deleteAttendance(id);
+    broadcast("attendance:updated");
     res.json({ ok: true });
   });
 
@@ -531,20 +627,24 @@ export async function registerRoutes(
     res.json(notes);
   });
 
-  app.post("/api/daily-notes", requireAuth, async (req, res) => {
-    const n = await storage.createDailyNote(req.body);
+  app.post("/api/daily-notes", requireAuth, validate(insertDailyNoteSchema.extend({ createdBy: z.string().optional() })), async (req, res) => {
+    const n = await storage.createDailyNote({ ...req.body, createdBy: await currentUsername(req) });
+    broadcast("notes:updated");
     res.json(n);
   });
 
   app.put("/api/daily-notes/:id", requireAuth, async (req, res) => {
-    const id = parseInt(req.params.id);
+    const id = idParam(req);
+    if (typeof req.body?.note !== "string") return res.status(400).json({ message: "note invalide" });
     const n = await storage.updateDailyNote(id, req.body.note);
+    broadcast("notes:updated");
     res.json(n);
   });
 
   app.delete("/api/daily-notes/:id", requireAdmin, async (req, res) => {
-    const id = parseInt(req.params.id);
+    const id = idParam(req);
     await storage.deleteDailyNote(id);
+    broadcast("notes:updated");
     res.json({ ok: true });
   });
 
@@ -554,120 +654,74 @@ export async function registerRoutes(
   });
 
   app.put("/api/sticky-note", requireAuth, async (req, res) => {
-    const { content } = req.body;
-    await storage.updateStickyNote(content || "");
+    const content = typeof req.body?.content === "string" ? req.body.content : "";
+    await storage.updateStickyNote(content);
     res.json({ ok: true });
   });
 
+  // Sauvegarde complète : toutes les tables métier, avec leurs ids.
   app.get("/api/backup", requireAdmin, async (_req, res) => {
-    const txs = await storage.getTransactions();
-    const colisData = await storage.getAllColis();
-    const facturesData = await storage.getAllFactures();
-    const salairesData = await storage.getAllSalaires();
-    const salaryConfigData = await storage.getSalaryConfigs();
-    const attendanceData = await storage.getAttendance();
-    const dailyNotesData = await storage.getDailyNotes();
-
-    const data = {
-      exportDate: new Date().toISOString(),
-      version: "1.0",
-      summary: {
-        transactions: txs.length,
-        colis: colisData.length,
-        factures: facturesData.length,
-        salaires: salairesData.length,
-        salaryConfig: salaryConfigData.length,
-        attendance: attendanceData.length,
-        dailyNotes: dailyNotesData.length,
-      },
-      transactions: txs,
-      colis: colisData,
-      factures: facturesData,
-      salaires: salairesData,
-      salaryConfig: salaryConfigData,
-      attendance: attendanceData,
-      dailyNotes: dailyNotesData,
-    };
-    res.setHeader("Content-Type", "application/json");
-    res.setHeader("Content-Disposition", `attachment; filename=backup_registre_${new Date().toISOString().slice(0, 10)}.json`);
-    res.json(data);
+    res.setHeader("Content-Disposition", `attachment; filename=backup_registre_${todayLocal()}.json`);
+    res.json(await buildBackup());
   });
 
-  const restoreTransactionSchema = z.object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    type: z.string().min(1),
-    description: z.string().optional().default(""),
-    montant: z.number().int().positive(),
-    createdBy: z.string().optional().default("import"),
-    created_by: z.string().optional(),
-  }).transform(t => ({
-    date: t.date, type: t.type, description: t.description || t.type,
-    montant: t.montant, createdBy: t.createdBy || t.created_by || "import",
-  }));
-
-  const restoreColisSchema = z.object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    designation: z.string().min(1),
-    prix: z.number().int().positive(),
-    etat: z.enum(["En cours", "Livré", "Annulé"]).optional().default("En cours"),
-    recupere: z.boolean().optional().default(false),
+  app.get("/api/auto-backups", requireAdmin, async (_req, res) => {
+    res.json({ dir: BACKUP_DIR, files: await listAutoBackups() });
   });
 
-  const restoreFactureSchema = z.object({
-    ref: z.string().min(1),
-    dateFact: z.string().optional(), date_fact: z.string().optional(),
-    fournisseur: z.string().min(1),
-    matricule: z.string().min(1),
-    montantTtc: z.number().int().positive().optional(), montant_ttc: z.number().int().positive().optional(),
-    datePaiement: z.string().optional(), date_paiement: z.string().optional(),
-    note: z.string().nullable().optional(),
-  }).transform(f => ({
-    ref: f.ref, dateFact: f.dateFact || f.date_fact || "",
-    fournisseur: f.fournisseur, matricule: f.matricule,
-    montantTtc: f.montantTtc || f.montant_ttc || 0,
-    datePaiement: f.datePaiement || f.date_paiement || "",
-    note: f.note || null,
-  }));
-
-  const restoreSalaireSchema = z.object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    motif: z.string().min(1),
-    montant: z.number().int().positive(),
-    employe: z.string().optional().default("abdessalem"),
+  app.get("/api/auto-backups/:name", requireAdmin, async (req, res) => {
+    const name = String(req.params.name);
+    if (!BACKUP_FILE.test(name)) return res.status(400).json({ message: "Nom de fichier invalide" });
+    res.download(`${BACKUP_DIR}/${name}`, name, (err) => { if (err && !res.headersSent) res.status(404).json({ message: "Fichier introuvable" }); });
   });
 
-  const restoreBackupSchema = z.object({
-    transactions: z.array(restoreTransactionSchema).optional().default([]),
-    colis: z.array(restoreColisSchema).optional().default([]),
-    factures: z.array(restoreFactureSchema).optional().default([]),
-    salaires: z.array(restoreSalaireSchema).optional().default([]),
-  }).passthrough();
+  // Les anciennes sauvegardes peuvent avoir des clés en snake_case (created_by, montant_ttc…)
+  const camelKeys = (v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).map(([k, val]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), val]))
+      : v;
+  const rowsOf = (schema: z.ZodTypeAny) => z.array(z.preprocess(camelKeys, schema)).optional();
+  const restoreSchemas: Record<BackupTable, z.ZodTypeAny> = {
+    transactions: rowsOf(createInsertSchema(transactions, {
+      date: dateSchema, description: z.string().default(""), createdBy: z.string().default("import"),
+      createdAt: z.coerce.date().nullable().optional(),
+    })),
+    caisseResets: rowsOf(createInsertSchema(caisseResets, { resetDate: z.coerce.date() })),
+    colis: rowsOf(createInsertSchema(colis, { date: dateSchema })),
+    colisEncaissements: rowsOf(createInsertSchema(BACKUP_TABLES.colisEncaissements)),
+    factures: rowsOf(createInsertSchema(BACKUP_TABLES.factures)),
+    salaires: rowsOf(createInsertSchema(salaires, { date: dateSchema })),
+    journalDepenses: rowsOf(createInsertSchema(BACKUP_TABLES.journalDepenses)),
+    salaryConfig: rowsOf(createInsertSchema(BACKUP_TABLES.salaryConfig)),
+    salaryPayments: rowsOf(createInsertSchema(BACKUP_TABLES.salaryPayments)),
+    attendance: rowsOf(createInsertSchema(BACKUP_TABLES.attendance)),
+    dailyNotes: rowsOf(createInsertSchema(BACKUP_TABLES.dailyNotes)),
+    stickyNotes: rowsOf(createInsertSchema(BACKUP_TABLES.stickyNotes)),
+  };
+  const restoreBackupSchema = z.object(restoreSchemas).passthrough();
 
+  // Restauration = remplacement des tables présentes dans le fichier, en une seule transaction.
   app.post("/api/restore", requireAdmin, async (req, res) => {
-    try {
-      const parsed = restoreBackupSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ message: "Format de sauvegarde invalide", errors: parsed.error.flatten() });
-      }
-      const toInsert: any = {};
-      if (parsed.data.transactions.length) toInsert.transactions = parsed.data.transactions;
-      if (parsed.data.colis.length) toInsert.colis = parsed.data.colis;
-      if (parsed.data.factures.length) toInsert.factures = parsed.data.factures;
-      if (parsed.data.salaires.length) toInsert.salaires = parsed.data.salaires;
-      await storage.restoreBackup(toInsert);
-      broadcast("backup:restored");
-      const admin = await storage.getUser(req.session.userId!);
-      await storage.createAuditEntry("restore_backup", admin?.username || "admin", JSON.stringify({
-        transactions: parsed.data.transactions.length,
-        colis: parsed.data.colis.length,
-        factures: parsed.data.factures.length,
-        salaires: parsed.data.salaires.length,
-      }), getUserAgent(req));
-      res.json({ ok: true, message: "Restauration effectuée avec succès" });
-    } catch (error: any) {
-      res.status(500).json({ message: "Erreur lors de la restauration: " + (error.message || "erreur inconnue") });
+    // Les montants sont en millimes : un fichier d'avant (en dinars) donnerait des montants 1000 fois trop petits
+    if ((req.body as any)?.moneyUnit !== "millimes") {
+      return res.status(400).json({ message: "Sauvegarde d'une ancienne version (montants en dinars) : non compatible." });
     }
+    const parsed = restoreBackupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: "Format de sauvegarde invalide", errors: parsed.error.flatten() });
+    }
+    const toRestore: Partial<Record<BackupTable, Record<string, unknown>[]>> = {};
+    for (const key of Object.keys(BACKUP_TABLES) as BackupTable[]) {
+      if (parsed.data[key]) toRestore[key] = parsed.data[key];
+    }
+    await storage.restoreBackup(toRestore);
+    broadcast("backup:restored");
+    await storage.createAuditEntry("restore_backup", await currentUsername(req), JSON.stringify(
+      Object.fromEntries(Object.entries(toRestore).map(([k, rows]) => [k, rows!.length]))
+    ), getUserAgent(req));
+    res.json({ ok: true, message: "Restauration effectuée avec succès" });
   });
 
+  startAutoBackup();
   return httpServer;
 }

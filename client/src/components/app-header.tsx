@@ -9,7 +9,7 @@ export function AppHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-50 bg-header shadow-md">
+      <header className="sticky top-0 z-50 bg-header shadow-md" style={{ paddingTop: "env(safe-area-inset-top)" }}>
         <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Store className="w-5 h-5 flex-shrink-0" />
@@ -29,6 +29,7 @@ export function AppHeader() {
               variant="ghost"
               className="text-white"
               onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Thème clair" : "Thème sombre"}
               data-testid="button-toggle-theme"
             >
               {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}

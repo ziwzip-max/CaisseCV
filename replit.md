@@ -37,7 +37,7 @@ A full-stack French web application for managing a stationery and office service
 - `shared/schema.ts` - Drizzle schema definitions
 
 ## Authentication
-- Two users: admin/dietpi (administrateur), abdessalem/youyou (employe)
+- Two users: admin (administrateur), abdessalem (employe). Initial passwords come from ADMIN_PASSWORD / EMPLOYE_PASSWORD, or are generated and printed once in the server logs on first start
 - Passwords bcrypt-hashed; plain-text passwords auto-migrated on startup
 - Admin can edit/delete, change passwords, import data, backup/restore
 - Employee can only add data

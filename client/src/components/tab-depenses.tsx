@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth } from "@/lib/helpers";
+import { todayStr, formatDateFR, formatMontant, getMonthName, getCurrentMonthYear, dateMatchesMonth, yearOptions, fmtDT, parseMontant, toInputDT } from "@/lib/helpers";
+import { useEmployee } from "@/lib/employee";
 import { exportTableToCSV, printTable } from "@/lib/export";
 import { Plus, Pencil, Trash2, Receipt, Briefcase, Calculator, FileText, FileSpreadsheet, CheckCircle2, Clock, User } from "lucide-react";
 import { useUndoDelete } from "@/hooks/use-undo-delete";
@@ -30,22 +31,24 @@ export function TabDepenses() {
   const totalFactures = factures.reduce((s, f) => s + f.montantTtc, 0);
   const totalSalaires = salaires.reduce((s, a) => s + a.montant, 0);
   const totalDepenses = totalFactures + totalSalaires;
+  const { employe } = useEmployee();
+  const salairesEmploye = salaires.filter(s => s.employe === employe);
 
   const exportPDF = () => {
     const headers = ["Section", "Détail", "Montant (DT)"];
     const rows: string[][] = [];
-    factures.forEach(f => rows.push(["Facture", `${f.ref} — ${f.fournisseur}`, `${f.montantTtc}`]));
-    salaires.forEach(s => rows.push(["Salaire", s.motif, `${s.montant}`]));
-    const summary = [["", "TOTAL DÉPENSES", `${totalDepenses} DT`]];
+    factures.forEach(f => rows.push(["Facture", `${f.ref} — ${f.fournisseur}`, fmtDT(f.montantTtc)]));
+    salaires.forEach(s => rows.push(["Salaire", `${s.employe} — ${s.motif}`, fmtDT(s.montant)]));
+    const summary = [["", "TOTAL DÉPENSES", formatMontant(totalDepenses)]];
     printTable(`Dépenses — ${getMonthName(selMonth)} ${selYear}`, headers, rows, summary, "");
   };
 
   const exportExcel = () => {
     const headers = ["Section", "Détail", "Montant (DT)"];
     const rows: string[][] = [];
-    factures.forEach(f => rows.push(["Facture", `${f.ref} — ${f.fournisseur}`, `${f.montantTtc}`]));
-    salaires.forEach(s => rows.push(["Salaire", s.motif, `${s.montant}`]));
-    const summary = [["", "TOTAL DÉPENSES", `${totalDepenses} DT`]];
+    factures.forEach(f => rows.push(["Facture", `${f.ref} — ${f.fournisseur}`, fmtDT(f.montantTtc)]));
+    salaires.forEach(s => rows.push(["Salaire", `${s.employe} — ${s.motif}`, fmtDT(s.montant)]));
+    const summary = [["", "TOTAL DÉPENSES", formatMontant(totalDepenses)]];
     exportTableToCSV(`Dépenses — ${getMonthName(selMonth)} ${selYear}`, headers, rows, summary, `registre_depenses_${selMonth + 1}_${selYear}.csv`);
   };
 
@@ -78,7 +81,7 @@ export function TabDepenses() {
           <Select value={String(selYear)} onValueChange={(v) => setSelYear(parseInt(v))}>
             <SelectTrigger className="w-[90px] h-8 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {[2026, 2027, 2028, 2029, 2030].map(y => (
+              {yearOptions().map(y => (
                 <SelectItem key={y} value={String(y)}>{y}</SelectItem>
               ))}
             </SelectContent>
@@ -88,7 +91,7 @@ export function TabDepenses() {
 
       <FacturesSection factures={factures} isAdmin={isAdmin} toast={toast} />
 
-      <SalairesSection salaires={salaires} totalSalaires={totalSalaires} isAdmin={isAdmin} toast={toast} selMonth={selMonth} selYear={selYear} />
+      <SalairesSection employe={employe} salaires={salairesEmploye} totalSalaires={salairesEmploye.reduce((s, a) => s + a.montant, 0)} isAdmin={isAdmin} toast={toast} selMonth={selMonth} selYear={selYear} />
 
       <Card className="bg-muted/30">
         <CardHeader className="pb-3">
@@ -127,7 +130,7 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/factures"] });
       setRef(""); setFournisseur(""); setMatricule(""); setMontantTtc(""); setNote("");
-      toast({ title: "✅ Facture ajoutée", description: "La facture a été enregistrée avec succès." });
+      toast({ title: "Facture ajoutée", description: "La facture a été enregistrée avec succès." });
     },
     onError: (error: Error) => toast({ title: "Erreur lors de l'ajout de la facture", description: error.message || "Impossible d'ajouter la facture. Veuillez réessayer.", variant: "destructive" }),
   });
@@ -137,7 +140,7 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/factures"] });
       setEditingFacture(null);
-      toast({ title: "✅ Facture modifiée", description: "Les modifications ont été enregistrées." });
+      toast({ title: "Facture modifiée", description: "Les modifications ont été enregistrées." });
     },
     onError: (error: Error) => toast({ title: "Erreur lors de la modification", description: error.message || "Impossible de modifier la facture. Veuillez réessayer.", variant: "destructive" }),
   });
@@ -150,8 +153,8 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    const m = parseInt(montantTtc);
-    if (!m || m < 1) return;
+    const m = parseMontant(montantTtc);
+    if (!(m > 0)) return;
     addMutation.mutate({ ref, dateFact, fournisseur, matricule, montantTtc: m, datePaiement, note: note || null });
   };
 
@@ -170,7 +173,7 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
             <div className="space-y-1"><Label className="text-xs">Date Fact</Label><Input type="date" value={dateFact} onChange={(e) => setDateFact(e.target.value)} data-testid="input-fact-date" /></div>
             <div className="space-y-1"><Label className="text-xs">Fournisseur</Label><Input value={fournisseur} onChange={(e) => setFournisseur(e.target.value)} required data-testid="input-fact-fournisseur" /></div>
             <div className="space-y-1"><Label className="text-xs">Matricule</Label><Input value={matricule} onChange={(e) => setMatricule(e.target.value)} required data-testid="input-fact-matricule" /></div>
-            <div className="space-y-1"><Label className="text-xs">Montant TTC (DT)</Label><Input type="number" min="1" value={montantTtc} onChange={(e) => setMontantTtc(e.target.value)} required data-testid="input-fact-montant" /></div>
+            <div className="space-y-1"><Label className="text-xs">Montant TTC (DT)</Label><Input type="number" min="0.001" step="0.001" inputMode="decimal" value={montantTtc} onChange={(e) => setMontantTtc(e.target.value)} required data-testid="input-fact-montant" /></div>
             <div className="space-y-1"><Label className="text-xs">Date Paiement</Label><Input type="date" value={datePaiement} onChange={(e) => setDatePaiement(e.target.value)} data-testid="input-fact-paiement" /></div>
             <div className="space-y-1"><Label className="text-xs">Note</Label><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optionnel" data-testid="input-fact-note" /></div>
             <Button type="submit" className="bg-primary text-primary-foreground" disabled={addMutation.isPending} data-testid="button-add-facture">
@@ -203,14 +206,14 @@ function FacturesSection({ factures, isAdmin, toast }: { factures: Facture[]; is
                       <td className="px-4 py-2.5">{formatDateFR(f.dateFact)}</td>
                       <td className="px-4 py-2.5">{f.fournisseur}</td>
                       <td className="px-4 py-2.5">{f.matricule}</td>
-                      <td className="px-4 py-2.5 text-right font-medium">{f.montantTtc} DT</td>
+                      <td className="px-4 py-2.5 text-right font-medium tabular-nums whitespace-nowrap">{formatMontant(f.montantTtc)}</td>
                       <td className="px-4 py-2.5">{formatDateFR(f.datePaiement)}</td>
                       <td className="px-4 py-2.5 text-muted-foreground">{f.note || "—"}</td>
                       {isAdmin && (
                         <td className="px-4 py-2.5 text-center">
                           <div className="flex items-center justify-center gap-1">
-                            <Button size="icon" variant="ghost" onClick={() => setEditingFacture(f)}><Pencil className="w-3.5 h-3.5" /></Button>
-                            <Button size="icon" variant="ghost" onClick={() => undoDeleteFacture(f.id, f)}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
+                            <Button size="icon" variant="ghost" onClick={() => setEditingFacture(f)} aria-label={`Modifier la facture ${f.ref}`}><Pencil className="w-3.5 h-3.5" /></Button>
+                            <Button size="icon" variant="ghost" onClick={() => undoDeleteFacture(f.id, f)} aria-label={`Supprimer la facture ${f.ref}`}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
                           </div>
                         </td>
                       )}
@@ -240,7 +243,7 @@ function EditFactureForm({ facture, onSave, loading, onClose }: { facture: Factu
   const [dateFact, setDateFact] = useState(facture.dateFact);
   const [fournisseur, setFournisseur] = useState(facture.fournisseur);
   const [matricule, setMatricule] = useState(facture.matricule);
-  const [montantTtc, setMontantTtc] = useState(String(facture.montantTtc));
+  const [montantTtc, setMontantTtc] = useState(toInputDT(facture.montantTtc));
   const [datePaiement, setDatePaiement] = useState(facture.datePaiement);
   const [note, setNote] = useState(facture.note || "");
 
@@ -251,13 +254,13 @@ function EditFactureForm({ facture, onSave, loading, onClose }: { facture: Factu
         <div className="space-y-1"><Label className="text-xs">Date Fact</Label><Input type="date" value={dateFact} onChange={(e) => setDateFact(e.target.value)} /></div>
         <div className="space-y-1"><Label className="text-xs">Fournisseur</Label><Input value={fournisseur} onChange={(e) => setFournisseur(e.target.value)} /></div>
         <div className="space-y-1"><Label className="text-xs">Matricule</Label><Input value={matricule} onChange={(e) => setMatricule(e.target.value)} /></div>
-        <div className="space-y-1"><Label className="text-xs">Montant TTC (DT)</Label><Input type="number" min="1" value={montantTtc} onChange={(e) => setMontantTtc(e.target.value)} /></div>
+        <div className="space-y-1"><Label className="text-xs">Montant TTC (DT)</Label><Input type="number" min="0.001" step="0.001" inputMode="decimal" value={montantTtc} onChange={(e) => setMontantTtc(e.target.value)} /></div>
         <div className="space-y-1"><Label className="text-xs">Date Paiement</Label><Input type="date" value={datePaiement} onChange={(e) => setDatePaiement(e.target.value)} /></div>
       </div>
       <div className="space-y-1"><Label className="text-xs">Note</Label><Input value={note} onChange={(e) => setNote(e.target.value)} /></div>
       <DialogFooter className="gap-2 sm:gap-0">
         <Button variant="secondary" onClick={onClose}>Annuler</Button>
-        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: facture.id, ref, dateFact, fournisseur, matricule, montantTtc: parseInt(montantTtc), datePaiement, note: note || null })} disabled={loading}>
+        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: facture.id, ref, dateFact, fournisseur, matricule, montantTtc: parseMontant(montantTtc), datePaiement, note: note || null })} disabled={loading}>
           {loading ? "Enregistrement..." : "Enregistrer"}
         </Button>
       </DialogFooter>
@@ -265,8 +268,8 @@ function EditFactureForm({ facture, onSave, loading, onClose }: { facture: Factu
   );
 }
 
-function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, selYear }: {
-  salaires: Salaire[]; totalSalaires: number; isAdmin: boolean; toast: any; selMonth: number; selYear: number;
+function SalairesSection({ employe, salaires, totalSalaires, isAdmin, toast, selMonth, selYear }: {
+  employe: string; salaires: Salaire[]; totalSalaires: number; isAdmin: boolean; toast: any; selMonth: number; selYear: number;
 }) {
   const [date, setDate] = useState(todayStr());
   const [motif, setMotif] = useState("");
@@ -279,11 +282,11 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
   const { data: salaryConfigs = [] } = useQuery<SalaryConfig[]>({ queryKey: ["/api/salary-config"] });
   const { data: allPayments = [] } = useQuery<SalaryPayment[]>({ queryKey: ["/api/salary-payments"] });
 
-  const currentSalaryConfig = salaryConfigs.find(sc => sc.employe === "abdessalem");
+  const currentSalaryConfig = salaryConfigs.find(sc => sc.employe === employe);
   const currentSalary = currentSalaryConfig?.salaireMensuel || 0;
   const remainingSalary = currentSalary - totalSalaires;
 
-  const currentPayment = allPayments.find(p => p.employe === "abdessalem" && p.mois === moisStr);
+  const currentPayment = allPayments.find(p => p.employe === employe && p.mois === moisStr);
 
   const [vireDateInput, setVireDateInput] = useState("");
 
@@ -292,7 +295,7 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salary-config"] });
       setSalaryInput("");
-      toast({ title: "✅ Salaire mensuel défini", description: "La configuration du salaire a été mise à jour." });
+      toast({ title: "Salaire mensuel défini", description: "La configuration du salaire a été mise à jour." });
     },
     onError: (error: Error) => toast({ title: "Erreur de configuration", description: error.message || "Impossible de définir le salaire mensuel. Veuillez réessayer.", variant: "destructive" }),
   });
@@ -301,22 +304,22 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
     mutationFn: async (data: any) => { await apiRequest("POST", "/api/salary-payments", data); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salary-payments"] });
-      toast({ title: "✅ Statut de virement mis à jour" });
+      toast({ title: "Statut de virement mis à jour" });
     },
     onError: (error: Error) => toast({ title: "Erreur", description: error.message, variant: "destructive" }),
   });
 
   const handleSetSalary = (e: React.FormEvent) => {
     e.preventDefault();
-    const salaryAmount = parseInt(salaryInput);
-    if (!salaryAmount || salaryAmount < 1) return;
-    salaryConfigMutation.mutate({ employe: "abdessalem", salaireMensuel: salaryAmount });
+    const salaryAmount = parseMontant(salaryInput);
+    if (!(salaryAmount > 0)) return;
+    salaryConfigMutation.mutate({ employe, salaireMensuel: salaryAmount });
   };
 
   const handleToggleVire = () => {
     const newVire = !currentPayment?.vire;
     paymentMutation.mutate({
-      employe: "abdessalem",
+      employe,
       mois: moisStr,
       vire: newVire,
       dateVirement: newVire ? (vireDateInput || todayStr()) : null,
@@ -328,7 +331,7 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salaires"] });
       setMotif(""); setMontant("");
-      toast({ title: "✅ Acompte ajouté", description: "L'acompte a été enregistré avec succès." });
+      toast({ title: "Acompte ajouté", description: "L'acompte a été enregistré avec succès." });
     },
     onError: (error: Error) => toast({ title: "Erreur lors de l'ajout de l'acompte", description: error.message || "Impossible d'ajouter l'acompte. Veuillez réessayer.", variant: "destructive" }),
   });
@@ -338,7 +341,7 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/salaires"] });
       setEditingSalaire(null);
-      toast({ title: "✅ Acompte modifié", description: "Les modifications ont été enregistrées." });
+      toast({ title: "Acompte modifié", description: "Les modifications ont été enregistrées." });
     },
     onError: (error: Error) => toast({ title: "Erreur lors de la modification", description: error.message || "Impossible de modifier l'acompte. Veuillez réessayer.", variant: "destructive" }),
   });
@@ -351,9 +354,9 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    const m = parseInt(montant);
-    if (!m || m < 1) return;
-    addMutation.mutate({ date, motif, montant: m, employe: "abdessalem" });
+    const m = parseMontant(montant);
+    if (!(m > 0)) return;
+    addMutation.mutate({ date, motif, montant: m, employe });
   };
 
   return (
@@ -373,8 +376,7 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
                   <div className="flex-1 space-y-1">
                     <Label className="text-xs">Salaire mensuel (DT)</Label>
                     <Input
-                      type="number"
-                      min="1"
+                      type="number" min="0.001" step="0.001" inputMode="decimal"
                       value={salaryInput}
                       onChange={(e) => setSalaryInput(e.target.value)}
                       placeholder="Entrez le salaire mensuel"
@@ -473,14 +475,14 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
             <Briefcase className="w-4 h-4" />
-            Suivi des Acomptes — Abdessalem
+            Suivi des Acomptes — <span className="capitalize">{employe}</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             <div className="space-y-1"><Label className="text-xs">Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} data-testid="input-salaire-date" /></div>
             <div className="space-y-1"><Label className="text-xs">Motif</Label><Input value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Ex: Acompte semaine 1" required data-testid="input-salaire-motif" /></div>
-            <div className="space-y-1"><Label className="text-xs">Montant (DT)</Label><Input type="number" min="1" value={montant} onChange={(e) => setMontant(e.target.value)} required data-testid="input-salaire-montant" /></div>
+            <div className="space-y-1"><Label className="text-xs">Montant (DT)</Label><Input type="number" min="0.001" step="0.001" inputMode="decimal" value={montant} onChange={(e) => setMontant(e.target.value)} required data-testid="input-salaire-montant" /></div>
             <Button type="submit" className="bg-primary text-primary-foreground" disabled={addMutation.isPending} data-testid="button-add-salaire">
               <Plus className="w-4 h-4 mr-1" />
               Ajouter Acompte
@@ -514,12 +516,12 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
                           )}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-medium">{s.montant} DT</td>
+                      <td className="px-4 py-2.5 text-right font-medium tabular-nums whitespace-nowrap">{formatMontant(s.montant)}</td>
                       {isAdmin && (
                         <td className="px-4 py-2.5 text-center">
                           <div className="flex items-center justify-center gap-1">
-                            <Button size="icon" variant="ghost" onClick={() => setEditingSalaire(s)}><Pencil className="w-3.5 h-3.5" /></Button>
-                            <Button size="icon" variant="ghost" onClick={() => undoDeleteSalaire(s.id, s)}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
+                            <Button size="icon" variant="ghost" onClick={() => setEditingSalaire(s)} aria-label={`Modifier l'acompte ${s.motif}`}><Pencil className="w-3.5 h-3.5" /></Button>
+                            <Button size="icon" variant="ghost" onClick={() => undoDeleteSalaire(s.id, s)} aria-label={`Supprimer l'acompte ${s.motif}`}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
                           </div>
                         </td>
                       )}
@@ -552,16 +554,16 @@ function SalairesSection({ salaires, totalSalaires, isAdmin, toast, selMonth, se
 function EditSalaireForm({ salaire, onSave, loading, onClose }: { salaire: Salaire; onSave: (data: any) => void; loading: boolean; onClose: () => void }) {
   const [date, setDate] = useState(salaire.date);
   const [motif, setMotif] = useState(salaire.motif);
-  const [montant, setMontant] = useState(String(salaire.montant));
+  const [montant, setMontant] = useState(toInputDT(salaire.montant));
 
   return (
     <div className="space-y-3">
       <div className="space-y-1"><Label className="text-xs">Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
       <div className="space-y-1"><Label className="text-xs">Motif</Label><Input value={motif} onChange={(e) => setMotif(e.target.value)} /></div>
-      <div className="space-y-1"><Label className="text-xs">Montant (DT)</Label><Input type="number" min="1" value={montant} onChange={(e) => setMontant(e.target.value)} /></div>
+      <div className="space-y-1"><Label className="text-xs">Montant (DT)</Label><Input type="number" min="0.001" step="0.001" inputMode="decimal" value={montant} onChange={(e) => setMontant(e.target.value)} /></div>
       <DialogFooter className="gap-2 sm:gap-0">
         <Button variant="secondary" onClick={onClose}>Annuler</Button>
-        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: salaire.id, date, motif, montant: parseInt(montant), employe: "abdessalem" })} disabled={loading}>
+        <Button className="bg-primary text-primary-foreground" onClick={() => onSave({ id: salaire.id, date, motif, montant: parseMontant(montant), employe: salaire.employe })} disabled={loading}>
           {loading ? "Enregistrement..." : "Enregistrer"}
         </Button>
       </DialogFooter>

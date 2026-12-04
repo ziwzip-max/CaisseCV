@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { eq, desc, and, gte, sql, like } from "drizzle-orm";
+import { eq, desc, and, sql, like, isNull, max, inArray, getTableName } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import {
   users, transactions, caisseResets, colis, colisEncaissements, factures, salaires,
@@ -27,15 +27,7 @@ export interface IStorage {
   verifyPassword(storedHash: string, plaintext: string): Promise<boolean>;
   bulkCreateTransactions(txs: InsertTransaction[]): Promise<Transaction[]>;
   bulkCreateColis(items: InsertColis[]): Promise<Colis[]>;
-  restoreBackup(data: {
-    transactions?: InsertTransaction[];
-    colis?: InsertColis[];
-    factures?: InsertFacture[];
-    salaires?: InsertSalaire[];
-    salaryConfig?: InsertSalaryConfig[];
-    attendance?: InsertAttendance[];
-    dailyNotes?: InsertDailyNote[];
-  }): Promise<void>;
+  restoreBackup(data: Partial<Record<BackupTable, Record<string, unknown>[]>>): Promise<void>;
 
   getTransactions(): Promise<Transaction[]>;
   createTransaction(tx: InsertTransaction): Promise<Transaction>;
@@ -44,7 +36,10 @@ export interface IStorage {
 
   getBalance(): Promise<number>;
   getLastReset(): Promise<CaisseReset | undefined>;
-  createReset(reset: InsertCaisseReset): Promise<CaisseReset>;
+  createReset(resetBy: string, especesComptees?: number | null, commentaire?: string | null): Promise<CaisseReset>;
+  getClotures(): Promise<CaisseReset[]>;
+  getEmployees(): Promise<{ id: number; username: string }[]>;
+  getTransaction(id: number): Promise<Transaction | undefined>;
 
   getAllColis(): Promise<Colis[]>;
   createColis(c: InsertColis): Promise<Colis>;
@@ -53,7 +48,7 @@ export interface IStorage {
   deleteColis(id: number): Promise<void>;
 
   getColisEncaissements(): Promise<ColisEncaissement[]>;
-  createColisEncaissement(e: InsertColisEncaissement): Promise<ColisEncaissement>;
+  encaisserColis(date: string, moisLabel: string): Promise<ColisEncaissement | null>;
 
   getAllFactures(): Promise<Facture[]>;
   createFacture(f: InsertFacture): Promise<Facture>;
@@ -72,6 +67,7 @@ export interface IStorage {
   upsertSalaryPayment(data: InsertSalaryPayment): Promise<SalaryPayment>;
 
   getAttendance(): Promise<Attendance[]>;
+  fillMissingAttendance(employe: string, dates: string[]): Promise<void>;
   upsertAttendance(a: InsertAttendance): Promise<Attendance>;
   deleteAttendance(id: number): Promise<void>;
 
@@ -94,6 +90,12 @@ export interface IStorage {
   createAuditEntry(action: string, performedBy: string, details: string, userAgent?: string): Promise<void>;
   getAuditLog(limit?: number): Promise<AuditLog[]>;
 }
+
+export const BACKUP_TABLES = {
+  transactions, caisseResets, colis, colisEncaissements, factures, salaires, journalDepenses,
+  salaryConfig, salaryPayments, attendance, dailyNotes, stickyNotes,
+};
+export type BackupTable = keyof typeof BACKUP_TABLES;
 
 export class DatabaseStorage implements IStorage {
   async getUser(id: number): Promise<User | undefined> {
@@ -134,31 +136,37 @@ export class DatabaseStorage implements IStorage {
     return db.insert(colis).values(items).returning();
   }
 
-  async restoreBackup(data: {
-    transactions?: InsertTransaction[];
-    colis?: InsertColis[];
-    factures?: InsertFacture[];
-    salaires?: InsertSalaire[];
-    salaryConfig?: InsertSalaryConfig[];
-    attendance?: InsertAttendance[];
-    dailyNotes?: InsertDailyNote[];
-  }): Promise<void> {
-    if (data.transactions?.length) await db.insert(transactions).values(data.transactions);
-    if (data.colis?.length) await db.insert(colis).values(data.colis);
-    if (data.factures?.length) await db.insert(factures).values(data.factures);
-    if (data.salaires?.length) await db.insert(salaires).values(data.salaires);
-    if (data.salaryConfig?.length) await db.insert(salaryConfig).values(data.salaryConfig);
-    if (data.attendance?.length) await db.insert(attendance).values(data.attendance);
-    if (data.dailyNotes?.length) await db.insert(dailyNotes).values(data.dailyNotes);
+  // Remplace le contenu de chaque table présente dans la sauvegarde, en gardant les ids
+  // (le solde de caisse et les encaissements de colis s'appuient sur les ids).
+  async restoreBackup(data: Partial<Record<BackupTable, Record<string, unknown>[]>>): Promise<void> {
+    await db.transaction(async (trx) => {
+      for (const [key, table] of Object.entries(BACKUP_TABLES) as [BackupTable, (typeof BACKUP_TABLES)[BackupTable]][]) {
+        const rows = data[key];
+        if (!rows) continue;
+        await trx.delete(table);
+        if (rows.length) await trx.insert(table).values(rows as any);
+        const tableName = getTableName(table);
+        await trx.execute(sql.raw(
+          `SELECT setval(pg_get_serial_sequence('${tableName}', 'id'), COALESCE((SELECT MAX(id) FROM ${tableName}), 0) + 1, false)`
+        ));
+      }
+      // Le solde ne compte que les transactions d'id > dernière clôture : les prochains ids doivent
+      // dépasser ce point, même si la sauvegarde restaurée ne contenait pas l'historique des clôtures.
+      await trx.execute(sql`SELECT setval(pg_get_serial_sequence('transactions', 'id'),
+        GREATEST((SELECT COALESCE(MAX(id), 0) FROM transactions), (SELECT COALESCE(MAX(last_tx_id), 0) FROM caisse_resets)) + 1, false)`);
+    });
   }
 
   async getTransactions(): Promise<Transaction[]> {
     return db.select().from(transactions).orderBy(desc(transactions.date), desc(transactions.id));
   }
 
+  // Avec un clientRef déjà vu (renvoi d'une saisie hors ligne), on rend la transaction existante.
   async createTransaction(tx: InsertTransaction): Promise<Transaction> {
-    const [created] = await db.insert(transactions).values(tx).returning();
-    return created;
+    const [created] = await db.insert(transactions).values(tx).onConflictDoNothing({ target: transactions.clientRef }).returning();
+    if (created) return created;
+    const [existing] = await db.select().from(transactions).where(eq(transactions.clientRef, tx.clientRef!));
+    return existing;
   }
 
   async updateTransaction(id: number, tx: Partial<InsertTransaction>): Promise<Transaction | undefined> {
@@ -187,9 +195,34 @@ export class DatabaseStorage implements IStorage {
     return reset;
   }
 
-  async createReset(reset: InsertCaisseReset): Promise<CaisseReset> {
-    const [created] = await db.insert(caisseResets).values(reset).returning();
-    return created;
+  // Clôture : on fige le solde calculé et les espèces comptées, puis le solde repart de zéro.
+  async createReset(resetBy: string, especesComptees: number | null = null, commentaire: string | null = null): Promise<CaisseReset> {
+    return db.transaction(async (trx) => {
+      await trx.execute(sql`LOCK TABLE caisse_resets IN EXCLUSIVE MODE`);
+      const [{ lastTxId }] = await trx.select({ lastTxId: max(transactions.id) }).from(transactions);
+      const [last] = await trx.select().from(caisseResets).orderBy(desc(caisseResets.resetDate)).limit(1);
+      const [{ total }] = await trx.select({ total: sql<string>`COALESCE(SUM(${transactions.montant}), 0)` })
+        .from(transactions)
+        .where(sql`${transactions.id} > ${last?.lastTxId ?? 0}`);
+      const [created] = await trx.insert(caisseResets).values({
+        resetDate: new Date(), resetBy, lastTxId: lastTxId ?? 0,
+        soldeTheorique: Number(total), especesComptees, commentaire,
+      }).returning();
+      return created;
+    });
+  }
+
+  async getClotures(): Promise<CaisseReset[]> {
+    return db.select().from(caisseResets).orderBy(desc(caisseResets.resetDate)).limit(60);
+  }
+
+  async getEmployees(): Promise<{ id: number; username: string }[]> {
+    return db.select({ id: users.id, username: users.username }).from(users).where(eq(users.role, "employe")).orderBy(users.id);
+  }
+
+  async getTransaction(id: number): Promise<Transaction | undefined> {
+    const [tx] = await db.select().from(transactions).where(eq(transactions.id, id));
+    return tx;
   }
 
   async getAllColis(): Promise<Colis[]> {
@@ -218,9 +251,23 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(colisEncaissements).orderBy(desc(colisEncaissements.date), desc(colisEncaissements.id));
   }
 
-  async createColisEncaissement(e: InsertColisEncaissement): Promise<ColisEncaissement> {
-    const [created] = await db.insert(colisEncaissements).values(e).returning();
-    return created;
+  // Encaisse tous les colis livrés pas encore encaissés, quel que soit leur id ou leur date.
+  async encaisserColis(date: string, moisLabel: string): Promise<ColisEncaissement | null> {
+    return db.transaction(async (trx) => {
+      const pending = await trx.select().from(colis)
+        .where(and(eq(colis.etat, "Livré"), isNull(colis.encaissementId)))
+        .for("update");
+      if (pending.length === 0) return null;
+      const [created] = await trx.insert(colisEncaissements).values({
+        date,
+        moisLabel,
+        montant: pending.reduce((s, c) => s + c.prix, 0),
+        nbColis: pending.length,
+        lastColisId: Math.max(...pending.map(c => c.id)),
+      }).returning();
+      await trx.update(colis).set({ encaissementId: created.id }).where(inArray(colis.id, pending.map(c => c.id)));
+      return created;
+    });
   }
 
   async getAllFactures(): Promise<Facture[]> {
@@ -306,6 +353,11 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(attendance).values({ ...a, present, status }).returning();
     return created;
+  }
+
+  async fillMissingAttendance(employe: string, dates: string[]): Promise<void> {
+    if (dates.length === 0) return;
+    await db.insert(attendance).values(dates.map(date => ({ date, employe, present: true, status: "Présent", note: null })));
   }
 
   async deleteAttendance(id: number): Promise<void> {

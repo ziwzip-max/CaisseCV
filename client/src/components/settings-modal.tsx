@@ -7,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Lock, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText, Monitor, Smartphone } from "lucide-react";
+import { useEmployee } from "@/lib/employee";
+import { Lock, UserPlus, Database, Download, Upload, AlertTriangle, ChevronDown, ChevronUp, ScrollText, Monitor, Smartphone } from "lucide-react";
 
 interface Props {
   onClose: () => void;
@@ -35,9 +36,11 @@ const ACTION_LABELS: Record<string, string> = {
   delete_colis: "Suppression colis",
   delete_facture: "Suppression facture",
   delete_salaire: "Suppression salaire",
-  caisse_reset: "Remise à zéro caisse",
+  caisse_reset: "Clôture de caisse",
   restore_backup: "Restauration sauvegarde",
   password_change: "Modification mot de passe",
+  create_employee: "Création compte employé",
+  encaissement_colis: "Encaissement colis",
 };
 
 function relativeTime(dateStr: string): string {
@@ -64,8 +67,16 @@ function getWeekRange() {
 export function SettingsModal({ onClose }: Props) {
   const { toast } = useToast();
   const { isAdmin } = useAuth();
-  const [adminPw, setAdminPw] = useState("");
-  const [employePw, setEmployePw] = useState("");
+  const { employees } = useEmployee();
+  const [pwUser, setPwUser] = useState("admin");
+  const [newPw, setNewPw] = useState("");
+  const [empName, setEmpName] = useState("");
+  const [empPw, setEmpPw] = useState("");
+  const [addingEmp, setAddingEmp] = useState(false);
+  const { data: autoBackups } = useQuery<{ dir: string; files: { name: string; size: number }[] }>({
+    queryKey: ["/api/auto-backups"],
+    enabled: isAdmin,
+  });
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
@@ -94,23 +105,34 @@ export function SettingsModal({ onClose }: Props) {
   const handleSave = async () => {
     setLoading(true);
     try {
-      if (adminPw.trim()) {
-        await apiRequest("PUT", "/api/auth/password", { username: "admin", password: adminPw });
-      }
-      if (employePw.trim()) {
-        await apiRequest("PUT", "/api/auth/password", { username: "abdessalem", password: employePw });
-      }
-      toast({ title: "Mots de passe mis à jour avec succès" });
-      onClose();
-    } catch {
-      toast({ title: "Erreur lors de la mise à jour", variant: "destructive" });
+      await apiRequest("PUT", "/api/auth/password", { username: pwUser, password: newPw });
+      toast({ title: `Mot de passe de ${pwUser} changé` });
+      setNewPw("");
+    } catch (error) {
+      toast({ title: "Erreur lors de la mise à jour", description: (error as Error).message.replace(/^\d+: /, ""), variant: "destructive" });
     }
     setLoading(false);
+  };
+
+  const handleAddEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddingEmp(true);
+    try {
+      const res = await apiRequest("POST", "/api/employees", { username: empName.trim(), password: empPw });
+      const created = await res.json();
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      toast({ title: `Compte ${created.username} créé` });
+      setEmpName(""); setEmpPw("");
+    } catch (error) {
+      toast({ title: "Création impossible", description: (error as Error).message.replace(/^\d+: /, ""), variant: "destructive" });
+    }
+    setAddingEmp(false);
   };
 
   const handleBackup = async () => {
     try {
       const res = await fetch("/api/backup", { credentials: "include" });
+      if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -128,6 +150,10 @@ export function SettingsModal({ onClose }: Props) {
   const handleRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!window.confirm(`Remplacer les données actuelles par celles de « ${file.name} » ?`)) {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setRestoring(true);
     try {
       const text = await file.text();
@@ -135,8 +161,8 @@ export function SettingsModal({ onClose }: Props) {
       await apiRequest("POST", "/api/restore", data);
       queryClient.invalidateQueries();
       toast({ title: "Restauration effectuée avec succès" });
-    } catch {
-      toast({ title: "Erreur lors de la restauration", variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Erreur lors de la restauration", description: (error as Error)?.message, variant: "destructive" });
     }
     setRestoring(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -155,31 +181,39 @@ export function SettingsModal({ onClose }: Props) {
           {isAdmin ? (
             <div className="space-y-4">
               <h3 className="text-sm font-medium border-b pb-2">Mots de passe</h3>
-              <div className="space-y-2">
-                <Label>Nouveau mot de passe — Admin</Label>
-                <Input
-                  type="password"
-                  placeholder="Laisser vide pour ne pas changer"
-                  value={adminPw}
-                  onChange={(e) => setAdminPw(e.target.value)}
-                  data-testid="input-admin-password"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Nouveau mot de passe — Abdessalem</Label>
-                <Input
-                  type="password"
-                  placeholder="Laisser vide pour ne pas changer"
-                  value={employePw}
-                  onChange={(e) => setEmployePw(e.target.value)}
-                  data-testid="input-employe-password"
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button className="bg-primary text-primary-foreground" onClick={handleSave} disabled={loading} data-testid="button-save-passwords">
-                  {loading ? "Enregistrement..." : "Enregistrer"}
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end">
+                <div className="space-y-1">
+                  <Label htmlFor="pw-account">Compte</Label>
+                  <select id="pw-account" value={pwUser} onChange={(e) => setPwUser(e.target.value)} className="w-full h-10 rounded-md border bg-background px-3 text-base capitalize">
+                    <option value="admin">admin (administrateur)</option>
+                    {employees.map(e => <option key={e.id} value={e.username}>{e.username}</option>)}
+                  </select>
+                </div>
+                <span />
+                <div className="space-y-1">
+                  <Label htmlFor="pw-new">Nouveau mot de passe</Label>
+                  <Input id="pw-new" type="password" autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} aria-describedby="pw-help" data-testid="input-new-password" />
+                </div>
+                <Button className="h-10" onClick={handleSave} disabled={loading || newPw.length < 6} data-testid="button-save-passwords">
+                  {loading ? "…" : "Changer"}
                 </Button>
               </div>
+              <p id="pw-help" className="text-xs text-muted-foreground">6 caractères minimum.</p>
+
+              <h3 className="text-sm font-medium border-b pb-2 flex items-center gap-2"><UserPlus className="w-4 h-4" aria-hidden="true" />Ajouter un employé</h3>
+              <form onSubmit={handleAddEmployee} className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="emp-name">Identifiant</Label>
+                  <Input id="emp-name" value={empName} onChange={(e) => setEmpName(e.target.value)} autoComplete="off" placeholder="ex : sami" />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="emp-pw">Mot de passe</Label>
+                  <Input id="emp-pw" type="password" autoComplete="new-password" value={empPw} onChange={(e) => setEmpPw(e.target.value)} />
+                </div>
+                <Button type="submit" variant="outline" className="col-span-2 h-10" disabled={!empName.trim() || empPw.length < 6 || addingEmp}>
+                  {addingEmp ? "Création…" : "Créer le compte employé"}
+                </Button>
+              </form>
               <div className="space-y-4">
                 <h3 className="text-sm font-medium border-b pb-2 flex items-center gap-2">
                   <Database className="w-4 h-4" />
@@ -210,10 +244,26 @@ export function SettingsModal({ onClose }: Props) {
                   className="hidden"
                   onChange={handleRestore}
                 />
+                {autoBackups && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer py-1 font-medium">Sauvegardes automatiques ({autoBackups.files.length})</summary>
+                    <p className="text-xs text-muted-foreground my-1">Une par jour, les 30 dernières sont gardées sur le serveur.</p>
+                    {autoBackups.files.length === 0 ? <p className="text-xs text-muted-foreground">Aucune pour l'instant.</p> : (
+                      <ul className="divide-y">
+                        {autoBackups.files.map(f => (
+                          <li key={f.name} className="flex justify-between items-center gap-2 py-1">
+                            <span className="truncate">{f.name.slice(16, 26).split("-").reverse().join("/")}</span>
+                            <a className="text-primary underline min-h-10 inline-flex items-center" href={`/api/auto-backups/${f.name}`} download>Télécharger ({Math.ceil(f.size / 1024)} Ko)</a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                )}
                 <div className="flex items-start gap-2 p-2 rounded-md bg-muted border">
                   <AlertTriangle className="w-3.5 h-3.5 text-muted-foreground mt-0.5 shrink-0" />
                   <p className="text-xs text-muted-foreground">
-                    La restauration ajoute les données sans supprimer les existantes.
+                    La restauration remplace les données actuelles par celles du fichier. Téléchargez d'abord une sauvegarde.
                   </p>
                 </div>
               </div>
