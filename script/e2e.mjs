@@ -142,30 +142,21 @@ await ok("sauvegarde puis restauration : ni doublon ni solde gonflé", async () 
   assert.ok(t.id > Math.max(...backup.transactions.map(x => x.id)));
 });
 
-await ok("restauration d'un ancien format (snake_case, sans ids)", async () => {
+await ok("sauvegarde sans montants en millimes refusée", async () => {
   const r = await A("POST", "/api/restore", { transactions: [{ date: "2026-01-02", type: "Ventes", montant: 5, created_by: "x" }] });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  const txs = (await A("GET", "/api/transactions")).json;
-  assert.equal(txs.length, 1); assert.equal(txs[0].createdBy, "x");
-  assert.equal(txs[0].montant, 5000, "dinars d'une ancienne sauvegarde convertis en millimes");
+  assert.equal(r.status, 400);
 });
 
-if (process.env.OLD_BACKUP) {
-  await ok("restauration d'une vraie sauvegarde v1.0 (dinars)", async () => {
-    const { readFileSync } = await import("node:fs");
-    const old = JSON.parse(readFileSync(process.env.OLD_BACKUP, "utf8"));
-    const r = await A("POST", "/api/restore", old);
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    const txs = (await A("GET", "/api/transactions")).json;
-    assert.deepEqual(txs.map(t => t.montant).sort(), old.transactions.map(t => t.montant * 1000).sort());
-    const colis = (await A("GET", "/api/colis")).json;
-    assert.deepEqual(colis.map(c => c.prix).sort(), old.colis.map(c => c.prix * 1000).sort());
-    // une saisie faite après la restauration doit compter dans le solde
-    const before = (await A("GET", "/api/caisse/balance")).json;
-    await A("POST", "/api/transactions", { date: "2026-12-04", type: "Ventes", montant: 12500 });
-    assert.equal((await A("GET", "/api/caisse/balance")).json, before + 12500);
-  });
-}
+await ok("restauration en snake_case, sans ids", async () => {
+  const r = await A("POST", "/api/restore", { moneyUnit: "millimes", transactions: [{ date: "2026-01-02", type: "Ventes", montant: 5000, created_by: "x" }] });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const txs = (await A("GET", "/api/transactions")).json;
+  assert.equal(txs.length, 1); assert.equal(txs[0].createdBy, "x"); assert.equal(txs[0].montant, 5000);
+  // une saisie faite après la restauration compte dans le solde
+  const before = (await A("GET", "/api/caisse/balance")).json;
+  await A("POST", "/api/transactions", { date: "2026-12-04", type: "Ventes", montant: 12500 });
+  assert.equal((await A("GET", "/api/caisse/balance")).json, before + 12500);
+});
 
 await ok("présences : deux lectures ne créent pas de doublons", async () => {
   const n1 = (await A("GET", "/api/attendance")).json.length;

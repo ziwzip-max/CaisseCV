@@ -176,9 +176,3 @@ export const auditLog = pgTable("audit_log", {
 export const insertAuditLogSchema = createInsertSchema(auditLog).omit({ id: true, createdAt: true });
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
 export type AuditLog = typeof auditLog.$inferSelect;
-
-// Réglages internes (ex. unité des montants après migration en millimes)
-export const appMeta = pgTable("app_meta", {
-  key: text("key").primaryKey(),
-  value: text("value").notNull(),
-});

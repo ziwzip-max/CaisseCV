@@ -6,11 +6,9 @@ import rateLimit from "express-rate-limit";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
 import { createInsertSchema } from "drizzle-zod";
-import { getTableName } from "drizzle-orm";
 import { storage, BACKUP_TABLES, type BackupTable } from "./storage";
 import { db, pool } from "./db";
 import { buildBackup, listAutoBackups, startAutoBackup, BACKUP_DIR, BACKUP_FILE, BACKUP_VERSION } from "./backup";
-import { MONEY_COLUMNS } from "./seed";
 import { todayLocal } from "./dates";
 import { seedDatabase } from "./seed";
 import {
@@ -704,6 +702,10 @@ export async function registerRoutes(
 
   // Restauration = remplacement des tables présentes dans le fichier, en une seule transaction.
   app.post("/api/restore", requireAdmin, async (req, res) => {
+    // Les montants sont en millimes : un fichier d'avant (en dinars) donnerait des montants 1000 fois trop petits
+    if ((req.body as any)?.moneyUnit !== "millimes") {
+      return res.status(400).json({ message: "Sauvegarde d'une ancienne version (montants en dinars) : non compatible." });
+    }
     const parsed = restoreBackupSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ message: "Format de sauvegarde invalide", errors: parsed.error.flatten() });
@@ -711,14 +713,6 @@ export async function registerRoutes(
     const toRestore: Partial<Record<BackupTable, Record<string, unknown>[]>> = {};
     for (const key of Object.keys(BACKUP_TABLES) as BackupTable[]) {
       if (parsed.data[key]) toRestore[key] = parsed.data[key];
-    }
-    // Sauvegardes d'avant la version 3.0 : montants en dinars entiers, à convertir en millimes
-    if ((req.body as any)?.moneyUnit !== "millimes") {
-      for (const key of Object.keys(toRestore) as BackupTable[]) {
-        const table = BACKUP_TABLES[key];
-        const moneyKeys = MONEY_COLUMNS.filter(([t]) => t === getTableName(table)).map(([, col]) => col.replace(/_([a-z])/g, (_, c) => c.toUpperCase()));
-        for (const row of toRestore[key]!) for (const k of moneyKeys) if (typeof row[k] === "number") row[k] = (row[k] as number) * 1000;
-      }
     }
     await storage.restoreBackup(toRestore);
     broadcast("backup:restored");
